@@ -10,6 +10,7 @@ import { useUser } from '@/hooks/useUser';
 import { useSocket } from '@/hooks/useSocket';
 import { useGame } from '@/hooks/useGame';
 import { Clock, useRemaining } from '@/components/Clock';
+import { OfflineBanner, OpponentAwayBanner } from '@/components/Banners';
 
 function Centered({ children }: { children: ReactNode }) {
   return (
@@ -36,7 +37,7 @@ export default function Game() {
   const router = useRouter();
   const { user, loading } = useUser();
   const socket = useSocket();
-  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus } = useGame();
+  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway } = useGame();
 
   // Not logged in -> back to the landing page
   useEffect(() => {
@@ -106,15 +107,22 @@ export default function Game() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center gap-6 p-4 lg:flex-row lg:items-start">
+      {!socket && !result && <OfflineBanner />}
+
       <div className="w-full max-w-[560px]">
-        <ChessBoard fen={fen} myColour={myColour} canMove={isPlayer && !result} onMove={sendMove} />
+        <ChessBoard fen={fen} myColour={myColour} canMove={isPlayer && !result && !!socket} onMove={sendMove} />
       </div>
 
       <aside className="flex w-full max-w-[560px] flex-col gap-4 lg:w-72">
+        {isPlayer && !result && opponentAway && (
+          <OpponentAwayBanner until={opponentAway.until} />
+        )}
+
         <PlayerLabel
           name={opponent.name}
           active={!result && turn !== myColour}
-          ms={showClocks ? opponentMs : undefined} />
+          ms={showClocks ? opponentMs : undefined}
+        />
         <MovesTable moves={moves} />
         <PlayerLabel
           name={isPlayer ? `${me.name} (you)` : me.name}
