@@ -45,7 +45,8 @@ interface GameContextValue {
     sendMove: (from: string, to: string) => void;
     resign: () => void;
     cancelSearch: () => void;
-    searchStatus: SearchStatus
+    searchStatus: SearchStatus;
+    opponentAway: { until: number } | null;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -284,7 +285,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
     return (
         <GameContext.Provider
-            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus }}
+            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway }}
         >
             {children}
         </GameContext.Provider>
