@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BLACK, Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
-import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED } from "@/lib/messages";
+import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED } from "@/lib/messages";
 
 export interface Player {
     id: string;
@@ -75,6 +75,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
     // tied to the socket: if the connection changes, the search resets to "idle" by itself
     const searchStatus: SearchStatus = searchState && searchState.socket === socket ? searchState.status : 'idle';
 
+    const [opponentAway, setOpponentAway] = useState<{ until: number } | null>(null);
+    const joinedOn = useRef<WebSocket | null>(null);
+    const myId = user?.id;
+
     const syncClock = useCallback(
         (total: number, p1Consumed: number, p2Consumed: number, turn: 'w' | 'b') => {
             totalRef.current = total;
@@ -132,6 +136,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer });
                     loadMoves(p.moves ?? []);
                     syncClock(p.timeMs ?? totalRef.current, 0, 0, 'w');
+                    joinedOn.current = socket;
+                    setOpponentAway(null);
                     router.push(`/game/${p.gameId}`);
                     break;
 
@@ -166,6 +172,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                         p.player2TimeConsumed,
                         chessRef.current.turn(),
                     );
+                    joinedOn.current = socket;
                     break;
 
                 case GAME_ENDED:
@@ -195,12 +202,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     setSearchState((s) => (s?.status === 'searching' ? null : s));
                     setMessage(p?.message ?? 'Something happened');
                     break;
+
+                case OPPONENT_DISCONNECTED:
+                    if (p.userId !== myId) setOpponentAway({ until: Date.now() + p.graceMs });
+                    break;
+
+                case OPPONENT_RECONNECTED:
+                    setOpponentAway(null);
+                    break;
             }
         };
 
         socket.addEventListener('message', onMessage);
         return () => socket.removeEventListener('message', onMessage);
-    }, [socket, router, loadMoves, syncClock]);
+    }, [socket, router, loadMoves, syncClock, myId]);
 
     const send = useCallback(
         (obj: unknown) => {
@@ -235,6 +250,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
         },
         [send],
     );
+
+    // After a reconnect we have a NEW socket: ask the server to put us back in our game
+    useEffect(() => {
+        if (!socket || !game || result) return;
+        if (joinedOn.current === socket) return; // this socket already got the game
+        joinedOn.current = socket;
+        joinGame(game.gameId);
+    }, [socket, game, result, joinGame]);
 
     // We do NOT change the board here. We ask the server, and the board
     // changes when the server's "move" message comes back (server = boss).
