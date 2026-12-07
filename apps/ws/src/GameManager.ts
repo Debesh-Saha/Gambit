@@ -219,6 +219,10 @@ export class GameManager {
                         game.seedMoves(gameFromDb?.moves || []);
                         this.games.push(game);
                         availableGame = game;
+
+                        // Recovery: server may have crashed right after the final move
+                        socketManager.addUser(user, gameId);
+                        if (await game.finishIfOver()) return;
                     }
 
                     console.log(availableGame.getPlayer1TimeConsumed());

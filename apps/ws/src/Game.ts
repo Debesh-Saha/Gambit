@@ -186,28 +186,20 @@ export class Game {
     }
 
     async addMoveToDb(move: Move, moveTimestamp: Date) {
-        await db.$transaction(
-            async (tx) => {
-                await tx.move.create({
-                    data: {
-                        gameId: this.gameId,
-                        moveNumber: this.moveCount + 1,
-                        from: move.from,
-                        to: move.to,
-                        before: move.before,
-                        after: move.after,
-                        createdAt: moveTimestamp,
-                        timeTaken: moveTimestamp.getTime() - this.lastMoveTime.getTime(),
-                        san: move.san,
-                    },
-                });
-                await tx.game.update({
-                    data: { currentFen: move.after },
-                    where: { id: this.gameId },
-                });
+        // one statement = atomic by itself, one round trip
+        await db.move.create({
+            data: {
+                gameId: this.gameId,
+                moveNumber: this.moveCount + 1,
+                from: move.from,
+                to: move.to,
+                before: move.before,
+                after: move.after,
+                createdAt: moveTimestamp,
+                timeTaken: moveTimestamp.getTime() - this.lastMoveTime.getTime(),
+                san: move.san,
             },
-            { maxWait: 10000, timeout: 20000 },
-        );
+        });
     }
 
     async makeMove(user: User, move: Move) {
@@ -365,6 +357,7 @@ export class Game {
             data: {
                 status,
                 result: result,
+                currentFen: this.board.fen(),   //Final position, saved once
             },
             where: {
                 id: this.gameId,
@@ -404,6 +397,21 @@ export class Game {
         this.disconnectTimers.forEach((t) => clearTimeout(t));
         this.disconnectTimers.clear();
         this.onEnd?.(this.gameId);
+    }
+
+    // After rebuilding a game from the database: did the server crash right after the final move?
+    async finishIfOver(): Promise<boolean> {
+        if (this.result) return true;               // already ended
+        if (!this.board.isGameOver()) return false; // still a live game
+
+        const result = this.board.isDraw()
+            ? 'DRAW'
+            : this.board.turn() === 'b'
+                ? 'WHITE_WINS'   // black is to move and has no escape: white delivered mate
+                : 'BLACK_WINS';
+
+        await this.endGame('COMPLETED', result);
+        return true;
     }
 
     clearMoveTimer() {

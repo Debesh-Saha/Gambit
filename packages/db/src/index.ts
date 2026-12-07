@@ -5,8 +5,10 @@ const connectionString = process.env.DATABASE_URL!;
 
 const adapter = new PrismaPg({
   connectionString,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 30_000,
+  idleTimeoutMillis: 5 * 60 * 1000,
   keepAlive: true,
+  max: 10,
 });
 
 const prisma = new PrismaClient({
