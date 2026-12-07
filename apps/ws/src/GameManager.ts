@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import { GAME_OVER, INIT_GAME, JOIN_GAME, MOVE, OPPONENT_DISCONNECTED, JOIN_ROOM, GAME_JOINED, GAME_NOT_FOUND, GAME_ALERT, GAME_ADDED, GAME_ENDED, EXIT_GAME, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED } from "./messages";
+import { GAME_OVER, INIT_GAME, JOIN_GAME, MOVE, OPPONENT_DISCONNECTED, JOIN_ROOM, GAME_JOINED, GAME_NOT_FOUND, GAME_ALERT, GAME_ADDED, GAME_ENDED, EXIT_GAME, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, ACTIVE_GAME, RESUME_GAME } from "./messages";
 import { Square } from "chess.js";
 import { socketManager, User } from "./SocketManager";
 import { Game, isPromoting, GAME_TIME_MS } from "./Game";
@@ -60,6 +60,32 @@ export class GameManager {
         return true;
     }
 
+    //The live game this aacount is playing right now.. if any..
+    private findActiveGame(userId: string): Game | undefined {
+        return this.games.find(
+            (g) =>
+                !g.result &&
+                g.player2UserId &&
+                (g.player1UserId === userId || g.player2UserId === userId),
+        );
+    }
+
+    //Put this connection back into the player's game and.. if it is running send them there..
+    private resumeActiveGame(user: User) {
+        const game = this.findActiveGame(user.userId);
+        if (!game) return;
+
+        socketManager.addUser(user, game.gameId); //So this connection gets every message of the game
+        game.playerReconnected(user.userId);      //Cancels a running "come back" countdown
+
+        if (game.started) {
+            user.socket.send(
+                JSON.stringify({ type: ACTIVE_GAME, payload: { gameId: game.gameId } }),
+            );
+        }
+        //If it hasn't started yet the INIT_GAME announcement is still coming and will reach this connection..
+    }
+
     removeGame(gameId: string) {
         this.games = this.games.filter((g) => g.gameId !== gameId);
     }
@@ -78,6 +104,10 @@ export class GameManager {
 
             try {
                 if (message.type === INIT_GAME) {
+                    if (this.findActiveGame(user.userId)) {
+                        this.resumeActiveGame(user);
+                        return;
+                    }
                     let pendingGame = this.pendingGameId
                         ? this.games.find((x) => x.gameId === this.pendingGameId)
                         : undefined;
@@ -133,6 +163,10 @@ export class GameManager {
                     if (cancelled) {
                         user.socket.send(JSON.stringify({ type: SEARCH_CANCELLED }));
                     }
+                }
+
+                if (message.type === RESUME_GAME) {
+                    this.resumeActiveGame(user);
                 }
 
                 if (message.type === MOVE) {
