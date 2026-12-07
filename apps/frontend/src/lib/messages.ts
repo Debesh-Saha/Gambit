@@ -12,3 +12,5 @@ export const MATCH_FOUND = 'match_found';
 export const SEARCH_CANCELLED = 'search_cancelled';
 export const OPPONENT_DISCONNECTED = 'opponent_disconnected';
 export const OPPONENT_RECONNECTED = 'opponent_reconnected';
+export const ACTIVE_GAME = 'active_game';
+export const RESUME_GAME = 'resume_game';
