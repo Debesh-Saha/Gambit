@@ -1,5 +1,5 @@
 import { Chess, Move, Square } from 'chess.js';
-import { GAME_ENDED, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED } from './messages';
+import { GAME_ENDED, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, GAME_ALERT } from './messages';
 import { db } from './db';
 import { randomUUID } from 'crypto';
 import { socketManager, User } from './SocketManager';
@@ -52,6 +52,7 @@ export class Game {
     private disconnectTimers = new Map<string, NodeJS.Timeout>();
     // set by GameManager, so a game removes itself when it ends for ANY reason
     public onEnd: ((gameId: string) => void) | null = null;
+    public started = false; //true once the game starts
 
     constructor(player1UserId: string, player2UserId: string | null, gameId?: string, startTime?: Date) {
         this.player1UserId = player1UserId;
@@ -106,6 +107,7 @@ export class Game {
                 }
             }
         });
+        this.started = true;
         this.resetAbandonTimer();
         this.resetMoveTimer();
     }
@@ -125,6 +127,15 @@ export class Game {
             await this.createGameInDb();
         } catch (e) {
             console.error(e);
+            // creation failed: free both players instead of leaving them stuck in a game that doesn't exist
+            socketManager.broadcast(
+                this.gameId,
+                JSON.stringify({
+                    type: GAME_ALERT,
+                    payload: { message: 'Could not start the game. Please try again.' },
+                }),
+            );
+            this.onEnd?.(this.gameId);
             return;
         }
 
@@ -153,6 +164,7 @@ export class Game {
                 },
             }),
         );
+        this.started = true;
     }
 
     async createGameInDb() {
