@@ -8,7 +8,7 @@ import { AuthProvider } from '@repo/db';
 type GAME_STATUS = 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | 'TIME_UP' | 'PLAYER_EXIT';
 type GAME_RESULT = "WHITE_WINS" | "BLACK_WINS" | "DRAW";
 
-export const GAME_TIME_MS = 10 * 60 * 1000;
+export const GAME_TIME_MS = 60 * 1000;
 const DISCONNECT_GRACE_MS = 30 * 1000;
 
 export function isPromoting(chess: Chess, from: Square, to: Square) {
