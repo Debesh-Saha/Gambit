@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BLACK, Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
-import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED } from "@/lib/messages";
+import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME } from "@/lib/messages";
 
 export interface Player {
     id: string;
@@ -142,6 +142,17 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     router.push(`/game/${p.gameId}`);
                     break;
 
+                case ACTIVE_GAME:
+                    //The server says we are already in a game..
+                    setSearchState(null);
+                    router.push(`/game/${p.gameId}`);
+                    break;
+
+                case GAME_ALERT:
+                    setSearchState(null);   //Only when searching
+                    setMessage(p?.message ?? 'Something happened');
+                    break;
+
                 case MOVE:
                     try {
                         const played = chessRef.current.move({
@@ -224,6 +235,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
         },
         [socket],
     );
+
+    const askedOn = useRef<WebSocket | null>(null);
+    useEffect(() => {
+        if (!socket || game) return;
+        if (askedOn.current === socket) return;
+        askedOn.current = socket;
+        send({ type: RESUME_GAME });
+    }, [socket, game, send]);
 
     const findGame = useCallback(() => {
         if (!socket) return;
