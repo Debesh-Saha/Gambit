@@ -6,6 +6,7 @@ import { BLACK, Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
 import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME } from "@/lib/messages";
+import { applyMove } from "@/lib/chess";
 
 export interface Player {
     id: string;
@@ -42,7 +43,7 @@ interface GameContextValue {
     clock: ClockState;
     findGame: () => void;
     joinGame: (gameId: string) => void;
-    sendMove: (from: string, to: string) => void;
+    sendMove: (from: string, to: string, promotion?: string) => void;
     resign: () => void;
     cancelSearch: () => void;
     searchStatus: SearchStatus;
@@ -92,12 +93,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
         },
         [],);
     //Replay the list of moves from the start.. when joining or loading a game..
-    const loadMoves = useCallback((list: { from: string; to: string }[]) => {
+    const loadMoves = useCallback((list: { from: string; to: string, san?: string | null }[]) => {
         const chess = new Chess();
         const sans: string[] = [];
         for (const m of list) {
             try {
-                sans.push(chess.move({ from: m.from, to: m.to, promotion: 'q' }).san);
+                sans.push(applyMove(chess, m).san);
             } catch {
                 console.error('Bad move in history', m);
             }
@@ -155,11 +156,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
                 case MOVE:
                     try {
-                        const played = chessRef.current.move({
-                            from: p.move.from,
-                            to: p.move.to,
-                            promotion: 'q',
-                        });
+                        const played = applyMove(chessRef.current, p.move);
                         setFen(chessRef.current.fen());
                         setMoves((prev) => [...prev, played.san]);
                         syncClock(
@@ -282,12 +279,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
     // We do NOT change the board here. We ask the server, and the board
     // changes when the server's "move" message comes back (server = boss).
     const sendMove = useCallback(
-        (from: string, to: string) => {
+        (from: string, to: string, promotion: string = 'q') => {
             if (!game || result) return;
             const copy = new Chess(chessRef.current.fen());
             let move;
             try {
-                move = copy.move({ from, to, promotion: 'q' });
+                move = copy.move({ from, to, promotion });
             } catch {
                 return; // illegal move
             }
