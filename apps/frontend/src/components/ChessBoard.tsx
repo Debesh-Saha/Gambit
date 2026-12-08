@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { Chess, Square } from "chess.js";
+import { PromotionPicker } from "./PromotionPicker";
 
 interface Props {
     fen: string;
     myColour: 'w' | 'b';
     canMove: boolean;
-    onMove: (from: string, to: string) => void;
+    onMove: (from: string, to: string, promotion?: string) => void;
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -15,6 +16,7 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export function ChessBoard({ fen, myColour, canMove, onMove }: Props) {
     const chess = useMemo(() => new Chess(fen), [fen]);
     const [selected, setSelected] = useState<Square | null>(null);
+    const [promoting, setPromoting] = useState<{ from: Square; to: Square; fen: string } | null>(null);
 
     const targets = useMemo<Square[]>(() => {
         if (!selected) return [];
@@ -24,7 +26,13 @@ export function ChessBoard({ fen, myColour, canMove, onMove }: Props) {
     function handleClick(square: Square) {
         if (!canMove) return;
         if (selected && targets.includes(square)) {
-            onMove(selected, square);
+            const piece = chess.get(selected);
+            const lastRank = square.endsWith('8') || square.endsWith('1');
+            if (piece?.type === 'p' && lastRank) {
+                setPromoting({ from: selected, to: square, fen }); // ask which piece first
+            } else {
+                onMove(selected, square);
+            }
             setSelected(null);
             return;
         }
@@ -64,5 +72,22 @@ export function ChessBoard({ fen, myColour, canMove, onMove }: Props) {
             )
         }
     }
-    return <div className="grid w-full grid-cols-8 overflow-hidden rounded-lg shadow-xl">{cells}</div>;
+    return (
+        <div className="relative w-full">
+            <div className="grid w-full grid-cols-8 overflow-hidden rounded-lg shadow-xl">
+                {cells}
+            </div>
+
+            {promoting && promoting.fen === fen && canMove && (
+                <PromotionPicker
+                    color={myColour}
+                    onPick={(piece) => {
+                        onMove(promoting.from, promoting.to, piece);
+                        setPromoting(null);
+                    }}
+                    onCancel={() => setPromoting(null)}
+                />
+            )}
+        </div>
+    );
 }
