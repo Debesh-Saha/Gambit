@@ -10,6 +10,7 @@ type GAME_RESULT = "WHITE_WINS" | "BLACK_WINS" | "DRAW";
 
 export const GAME_TIME_MS = 10 * 60 * 1000;
 const DISCONNECT_GRACE_MS = 30 * 1000;
+const PROMOTION_PIECES = ['q', 'r', 'b', 'n'] as const;
 
 export function isPromoting(chess: Chess, from: Square, to: Square) {
     if (!from) {
@@ -74,22 +75,20 @@ export class Game {
         comments: string | null;
         timeTaken: number | null;
         createdAt: Date;
+        san: string | null;
     }[]) {
         console.log(moves);
         moves.forEach((move) => {
-            if (
-                isPromoting(this.board, move.from as Square, move.to as Square)
-            ) {
-                this.board.move({
-                    from: move.from,
-                    to: move.to,
-                    promotion: 'q',
-                });
-            } else {
-                this.board.move({
-                    from: move.from,
-                    to: move.to,
-                });
+            try {
+                // replay by SAN: it carries the promotion piece (e8=N), which from/to alone does not
+                if (move.san) {
+                    this.board.move(move.san);
+                } else {
+                    this.board.move({ from: move.from, to: move.to, promotion: 'q' });
+                }
+            } catch {
+                // old rows with a missing or odd SAN: fall back to from/to
+                this.board.move({ from: move.from, to: move.to, promotion: 'q' });
             }
         });
         this.moveCount = moves.length;
@@ -231,13 +230,17 @@ export class Game {
 
         const moveTimestamp = new Date(Date.now());
 
+        //a pawn promoting needs a choice: use the player's choice or fallback to queen
+        const promotion = isPromoting(this.board, move.from, move.to) ?
+            (PROMOTION_PIECES.find((p) => p === move.promotion) ?? 'q') : undefined;
+
         let played: Move;
 
         try {
             played = this.board.move({
                 from: move.from,
                 to: move.to,
-                ...(isPromoting(this.board, move.from, move.to) ? { promotion: 'q' } : {}),
+                ...(promotion ? { promotion } : {}),
             });
         } catch (e) {
             console.error('Error while making move');
@@ -307,7 +310,7 @@ export class Game {
         }
         this.timer = setTimeout(() => {
             this.endGame("ABANDONED", this.board.turn() === 'b' ? 'WHITE_WINS' : 'BLACK_WINS');
-        }, 60 * 1000 ); //For testing purpose- 60*1000*10 but for dev- 60*1000
+        }, 60 * 1000); //For testing purpose- 60*1000*10 but for dev- 60*1000
     }
 
     async resetMoveTimer() {
