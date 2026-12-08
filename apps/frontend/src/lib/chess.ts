@@ -11,7 +11,7 @@ interface MoveLike{
 export function applyMove(chess: Chess, m: MoveLike){
     if(m.san){
         try{
-            return chess.move;
+            return chess.move(m.san);
         }
         catch{
             //Fallback through to from/to
