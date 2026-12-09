@@ -4,6 +4,7 @@ import { db } from './db';
 import { randomUUID } from 'crypto';
 import { socketManager, User } from './SocketManager';
 import { AuthProvider } from '@repo/db';
+import { getOutcome, timeoutResult } from './outcome';
 
 type GAME_STATUS = 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | 'TIME_UP' | 'PLAYER_EXIT';
 type GAME_RESULT = "WHITE_WINS" | "BLACK_WINS" | "DRAW";
@@ -278,13 +279,9 @@ export class Game {
             }),
         );
 
-        if (this.board.isGameOver()) {
-            const result = this.board.isDraw()
-                ? 'DRAW'
-                : this.board.turn() === 'b'
-                    ? 'WHITE_WINS'
-                    : 'BLACK_WINS';
-            this.endGame('COMPLETED', result);
+        const outcome = getOutcome(this.board);
+        if (outcome) {
+            this.endGame('COMPLETED', outcome.result);
         }
 
         this.moveCount++;
@@ -321,7 +318,7 @@ export class Game {
         const timeLeft = GAME_TIME_MS - (turn === 'w' ? this.player1TimeConsumed : this.player2TimeConsumed);
 
         this.moveTimer = setTimeout(() => {
-            this.endGame("TIME_UP", turn === 'b' ? 'WHITE_WINS' : 'BLACK_WINS');
+            this.endGame('TIME_UP', timeoutResult(this.board, turn));
         }, timeLeft);
     }
 
@@ -416,16 +413,10 @@ export class Game {
 
     // After rebuilding a game from the database: did the server crash right after the final move?
     async finishIfOver(): Promise<boolean> {
-        if (this.result) return true;               // already ended
-        if (!this.board.isGameOver()) return false; // still a live game
-
-        const result = this.board.isDraw()
-            ? 'DRAW'
-            : this.board.turn() === 'b'
-                ? 'WHITE_WINS'   // black is to move and has no escape: white delivered mate
-                : 'BLACK_WINS';
-
-        await this.endGame('COMPLETED', result);
+        if (this.result) return true;
+        const outcome = getOutcome(this.board);
+        if (!outcome) return false;
+        await this.endGame('COMPLETED', outcome.result);
         return true;
     }
 
