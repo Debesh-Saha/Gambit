@@ -15,7 +15,7 @@ export function GameEndModal({ result, myColour, isPlayer, onNewGame }: Props) {
         if (!isPlayer) title = whiteWon ? 'White wins' : 'Black wins';
         else title = whiteWon === (myColour === 'w') ? 'You won!' : 'You lost';
     }
-    const reason = result.status.replace(/_/g, ' ').toLowerCase();
+    const reason = result.reason;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
