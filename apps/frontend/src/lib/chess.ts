@@ -19,3 +19,24 @@ export function applyMove(chess: Chess, m: MoveLike){
     }
     return chess.move({from: m.from, to: m.to, promotion: m.promotion?? 'q'});
 }
+
+// Human-readable reason a game ended. Needs the board WITH its move history (for repetition).
+export function describeEnd(chess: Chess, status: string, result: string): string {
+  switch (status) {
+    case 'PLAYER_EXIT':
+      return 'resignation';
+    case 'ABANDONED':
+      return 'abandonment';
+    case 'TIME_UP':
+      return result === 'DRAW' ? 'timeout against insufficient material' : 'timeout';
+    case 'COMPLETED':
+      if (chess.isCheckmate()) return 'checkmate';
+      if (chess.isStalemate()) return 'stalemate';
+      if (chess.isInsufficientMaterial()) return 'insufficient material';
+      if (chess.isThreefoldRepetition()) return 'threefold repetition';
+      if (chess.isDrawByFiftyMoves()) return 'the fifty-move rule';
+      return 'completion';
+    default:
+      return status.toLowerCase().replace(/_/g, ' ');
+  }
+}
