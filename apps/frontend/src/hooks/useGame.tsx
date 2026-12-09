@@ -6,7 +6,7 @@ import { BLACK, Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
 import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME } from "@/lib/messages";
-import { applyMove } from "@/lib/chess";
+import { applyMove, describeEnd } from "@/lib/chess";
 
 export interface Player {
     id: string;
@@ -21,6 +21,7 @@ export interface GameInfo {
 export interface GameResult {
     result: string;
     status: string;
+    reason: string;
 }
 
 export interface ClockState {
@@ -185,14 +186,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case GAME_ENDED:
-                    setResult({ result: p.result, status: p.status });
-                    setClock((prev) => {
-                        if (!prev.active) return prev;
-                        const spent = p.status === 'TIME_UP' ? Infinity : Date.now() - prev.syncedAt;
-                        return prev.active === 'w'
-                            ? { ...prev, white: Math.max(0, prev.white - spent), active: null }
-                            : { ...prev, black: Math.max(0, prev.black - spent), active: null };
-                    });
+                    setOpponentAway(null);
                     if (p.whitePlayer && p.blackPlayer) {
                         setGame((prev) => ({
                             gameId: prev?.gameId ?? pendingJoin.current,
@@ -201,6 +195,18 @@ export function GameProvider({ children }: { children: ReactNode }) {
                         }));
                         if (Array.isArray(p.moves)) loadMoves(p.moves);
                     }
+                    setResult({
+                        result: p.result,
+                        status: p.status,
+                        reason: describeEnd(chessRef.current, p.status, p.result),
+                    });
+                    setClock((prev) => {
+                        if (!prev.active) return prev;
+                        const spent = p.status === 'TIME_UP' ? Infinity : Date.now() - prev.syncedAt;
+                        return prev.active === 'w'
+                            ? { ...prev, white: Math.max(0, prev.white - spent), active: null }
+                            : { ...prev, black: Math.max(0, prev.black - spent), active: null };
+                    });
                     break;
 
                 case GAME_NOT_FOUND:
