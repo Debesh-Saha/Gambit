@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/Button';
 import { ChessBoard } from '@/components/ChessBoard';
@@ -11,6 +11,7 @@ import { useSocket } from '@/hooks/useSocket';
 import { useGame } from '@/hooks/useGame';
 import { Clock, useRemaining } from '@/components/Clock';
 import { OfflineBanner, OpponentAwayBanner } from '@/components/Banners';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 
 function Centered({ children }: { children: ReactNode }) {
   return (
@@ -37,7 +38,7 @@ export default function Game() {
   const router = useRouter();
   const { user, loading } = useUser();
   const socket = useSocket();
-  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway } = useGame();
+  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame } = useGame();
 
   // Not logged in -> back to the landing page
   useEffect(() => {
@@ -51,6 +52,8 @@ export default function Game() {
 
   const whiteMs = useRemaining(clock, 'w');
   const blackMs = useRemaining(clock, 'b');
+
+  const [confirmResign, setConfirmResign] = useState(false);
 
   if (loading || !user) return <Centered>Loading…</Centered>;
 
@@ -104,6 +107,9 @@ export default function Game() {
   const showClocks = clock.syncedAt > 0;
   const myMs = myColour === 'w' ? whiteMs : blackMs;
   const opponentMs = myColour === 'w' ? blackMs : whiteMs;
+  const iOffered = drawOfferBy === user.id;
+  const opponentOffered = drawOfferBy !== null && drawOfferBy !== user.id;
+  const canAbort = isPlayer && !result && moves.length < 2;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center gap-6 p-4 lg:flex-row lg:items-start">
@@ -114,10 +120,7 @@ export default function Game() {
       </div>
 
       <aside className="flex w-full max-w-[560px] flex-col gap-4 lg:w-72">
-        {isPlayer && !result && opponentAway && (
-          <OpponentAwayBanner until={opponentAway.until} />
-        )}
-
+        {isPlayer && !result && opponentAway && <OpponentAwayBanner until={opponentAway.until} />}
         <PlayerLabel
           name={opponent.name}
           active={!result && turn !== myColour}
@@ -129,10 +132,47 @@ export default function Game() {
           active={!result && turn === myColour}
           ms={showClocks ? myMs : undefined}
         />
-        <Button variant="danger" onClick={resign} disabled={!isPlayer || !!result}>
-          Resign
-        </Button>
+
+        {isPlayer && !result && opponentOffered && (
+          <div className="rounded-lg bg-neutral-800 p-3">
+            <p className="mb-2 text-sm font-medium text-neutral-200">Your opponent offers a draw</p>
+            <div className="flex gap-2">
+              <Button className="flex-1" onClick={acceptDraw}>Accept</Button>
+              <Button variant="danger" className="flex-1" onClick={declineDraw}>Decline</Button>
+            </div>
+          </div>
+        )}
+
+        {notice && <p className="text-sm text-yellow-400">{notice}</p>}
+
+        {isPlayer && !result && (
+          canAbort ? (
+            <Button variant="danger" onClick={abortGame}>Abort game</Button>
+          ) : (
+            <div className="flex gap-2">
+              <Button className="flex-1" onClick={offerDraw} disabled={iOffered}>
+                {iOffered ? 'Draw offered' : 'Offer draw'}
+              </Button>
+              <Button variant="danger" className="flex-1" onClick={() => setConfirmResign(true)}>
+                Resign
+              </Button>
+            </div>
+          )
+        )}
       </aside>
+
+      {confirmResign && !result && (
+        <ConfirmDialog
+          title="Resign this game?"
+          body="You will lose the game."
+          confirmLabel="Yes, resign"
+          onConfirm={() => {
+            resign();
+            setConfirmResign(false);
+          }}
+          onCancel={() => setConfirmResign(false)}
+        />
+      )}
 
       {result && (
         <GameEndModal
