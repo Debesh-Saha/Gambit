@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import { GAME_OVER, INIT_GAME, JOIN_GAME, MOVE, OPPONENT_DISCONNECTED, JOIN_ROOM, GAME_JOINED, GAME_NOT_FOUND, GAME_ALERT, GAME_ADDED, GAME_ENDED, EXIT_GAME, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, ACTIVE_GAME, RESUME_GAME } from "./messages";
+import { GAME_OVER, INIT_GAME, JOIN_GAME, MOVE, OPPONENT_DISCONNECTED, JOIN_ROOM, GAME_JOINED, GAME_NOT_FOUND, GAME_ALERT, GAME_ADDED, GAME_ENDED, EXIT_GAME, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, ACTIVE_GAME, RESUME_GAME, OFFER_DRAW, ACCEPT_DRAW, DECLINE_DRAW, ABORT_GAME } from "./messages";
 import { Square } from "chess.js";
 import { socketManager, User } from "./SocketManager";
 import { Game, isPromoting, GAME_TIME_MS } from "./Game";
@@ -157,6 +157,16 @@ export class GameManager {
                     }
                 }
 
+                if (message.type === OFFER_DRAW || message.type === ACCEPT_DRAW || message.type === DECLINE_DRAW || message.type === ABORT_GAME) {
+                    const game = this.games.find((g) => g.gameId === message.payload?.gameId);
+                    if (!game) return;
+
+                    if (message.type === OFFER_DRAW) game.offerDraw(user);
+                    if (message.type === ACCEPT_DRAW) await game.acceptDraw(user);
+                    if (message.type === DECLINE_DRAW) game.declineDraw(user);
+                    if (message.type === ABORT_GAME) await game.abortGame(user);
+                }
+
                 if (message.type === CANCEL_SEARCH) {
                     const cancelled = this.cancelPendingGame(user, true);
                     // if it was too late to cancel, say nothing: the game start message follows
@@ -279,6 +289,7 @@ export class GameManager {
                                 player1TimeConsumed: availableGame.getPlayer1TimeConsumed(),
                                 player2TimeConsumed: availableGame.getPlayer2TimeConsumed(),
                                 timeMs: GAME_TIME_MS,
+                                drawOfferedBy: availableGame.drawOfferedBy,
                             },
                         }),
                     );
