@@ -1,5 +1,5 @@
 import { Chess, Move, Square } from 'chess.js';
-import { GAME_ENDED, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, GAME_ALERT } from './messages';
+import { DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_ALERT, GAME_ENDED, GAME_NOTICE, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED} from './messages';
 import { db } from './db';
 import { randomUUID } from 'crypto';
 import { socketManager, User } from './SocketManager';
@@ -55,6 +55,9 @@ export class Game {
     // set by GameManager, so a game removes itself when it ends for ANY reason
     public onEnd: ((gameId: string) => void) | null = null;
     public started = false; //true once the game starts
+    public drawOfferedBy: string | null = null;
+    private lastOfferAtPly= new Map<string, number>();
+    public aborted= false;
 
     constructor(player1UserId: string, player2UserId: string | null, gameId?: string, startTime?: Date) {
         this.player1UserId = player1UserId;
@@ -224,7 +227,7 @@ export class Game {
             return;
         }
 
-        if (this.result) {
+        if (this.result || this.aborted) {
             console.error(`User ${user.userId} is making a move post game completion`);
             return;
         }
@@ -254,6 +257,12 @@ export class Game {
             console.error('Could not save move, undoing it', err);
             this.board.undo();
             return;
+        }
+
+        // moving on without answering a draw offer counts as declining it
+        if (this.drawOfferedBy && this.drawOfferedBy !== user.userId) {
+            this.drawOfferedBy = null;
+            socketManager.broadcast(this.gameId, JSON.stringify({ type: DRAW_DECLINED }));
         }
 
         if (this.board.turn() === 'b') {
@@ -363,7 +372,7 @@ export class Game {
     }
 
     async endGame(status: GAME_STATUS, result: GAME_RESULT) {
-        if (this.result) return;
+        if (this.result || this.aborted) return;
         this.result = result;
         const updatedGame = await db.game.update({
             data: {
@@ -418,6 +427,93 @@ export class Game {
         if (!outcome) return false;
         await this.endGame('COMPLETED', outcome.result);
         return true;
+    }
+
+    private isPlayer(userId: string) {
+        return userId === this.player1UserId || userId === this.player2UserId;
+    }
+
+    private isFinished() {
+        return !!this.result || this.aborted;
+    }
+
+    offerDraw(user: User) {
+        if (this.isFinished() || !this.player2UserId || !this.isPlayer(user.userId)) return;
+        if (this.moveCount < 2) return; // before that, players can abort instead
+
+        // the opponent already offered: offering back means "yes"
+        if (this.drawOfferedBy && this.drawOfferedBy !== user.userId) {
+            this.acceptDraw(user);
+            return;
+        }
+        if (this.drawOfferedBy === user.userId) return; // already offered
+
+        const last = this.lastOfferAtPly.get(user.userId);
+        if (last !== undefined && this.moveCount - last < 2) {
+            user.socket.send(
+                JSON.stringify({
+                    type: GAME_NOTICE,
+                    payload: { message: 'Play a move before offering a draw again.' },
+                }),
+            );
+            return;
+        }
+
+        this.lastOfferAtPly.set(user.userId, this.moveCount);
+        this.drawOfferedBy = user.userId;
+        socketManager.broadcast(
+            this.gameId,
+            JSON.stringify({ type: DRAW_OFFERED, payload: { by: user.userId } }),
+        );
+    }
+
+    async acceptDraw(user: User) {
+        if (this.isFinished() || !this.isPlayer(user.userId)) return;
+        if (!this.drawOfferedBy || this.drawOfferedBy === user.userId) return; // nothing to accept
+        this.drawOfferedBy = null;
+        await this.endGame('COMPLETED', 'DRAW');
+    }
+
+    declineDraw(user: User) {
+        if (this.isFinished() || !this.isPlayer(user.userId)) return;
+        if (!this.drawOfferedBy || this.drawOfferedBy === user.userId) return;
+        this.drawOfferedBy = null;
+        socketManager.broadcast(this.gameId, JSON.stringify({ type: DRAW_DECLINED }));
+    }
+
+    async abortGame(user: User) {
+        if (this.isFinished() || !this.started || !this.isPlayer(user.userId)) return;
+        if (this.moveCount >= 2) return; // too late to abort: resign instead
+
+        this.aborted = true; // block moves while we clean up
+        try {
+            // an aborted game leaves no trace
+            await db.$transaction([
+                db.move.deleteMany({ where: { gameId: this.gameId } }),
+                db.game.delete({ where: { id: this.gameId } }),
+            ]);
+        } catch (e) {
+            console.error('Could not abort game', e);
+            this.aborted = false;
+            user.socket.send(
+                JSON.stringify({
+                    type: GAME_NOTICE,
+                    payload: { message: 'Could not abort the game. Please try again.' },
+                }),
+            );
+            return;
+        }
+
+        this.clearTimer();
+        this.clearMoveTimer();
+        this.disconnectTimers.forEach((t) => clearTimeout(t));
+        this.disconnectTimers.clear();
+
+        socketManager.broadcast(
+            this.gameId,
+            JSON.stringify({ type: GAME_ABORTED, payload: { gameId: this.gameId } }),
+        );
+        this.onEnd?.(this.gameId);
     }
 
     clearMoveTimer() {
