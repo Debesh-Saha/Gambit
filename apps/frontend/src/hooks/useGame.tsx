@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BLACK, Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
-import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME } from "@/lib/messages";
+import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME, ABORT_GAME, ACCEPT_DRAW, DECLINE_DRAW, DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_NOTICE, OFFER_DRAW } from "@/lib/messages";
 import { applyMove, describeEnd } from "@/lib/chess";
 
 export interface Player {
@@ -49,6 +49,12 @@ interface GameContextValue {
     cancelSearch: () => void;
     searchStatus: SearchStatus;
     opponentAway: { until: number } | null;
+    drawOfferBy: string | null;
+    notice: string | null;
+    offerDraw: () => void;
+    acceptDraw: () => void;
+    declineDraw: () => void;
+    abortGame: () => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -81,6 +87,16 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const [opponentAway, setOpponentAway] = useState<{ until: number } | null>(null);
     const joinedOn = useRef<WebSocket | null>(null);
     const myId = user?.id;
+
+    const [drawOfferBy, setDrawOfferBy] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
+    const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const showNotice = useCallback((text: string) => {
+        setNotice(text);
+        if (noticeTimer.current) clearTimeout(noticeTimer.current);
+        noticeTimer.current = setTimeout(() => setNotice(null), 4000);
+    }, []);
 
     const syncClock = useCallback(
         (total: number, p1Consumed: number, p2Consumed: number, turn: 'w' | 'b') => {
@@ -132,6 +148,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case INIT_GAME:
+                    setDrawOfferBy(null);
                     setSearchState(null);
                     setResult(null);
                     setNotFound(false);
@@ -172,6 +189,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case GAME_JOINED:
+                    setDrawOfferBy(p.drawOfferedBy ?? null);
                     setResult(null);
                     setNotFound(false);
                     setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer });
@@ -186,6 +204,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case GAME_ENDED:
+                    setDrawOfferBy(null);
                     setOpponentAway(null);
                     if (p.whitePlayer && p.blackPlayer) {
                         setGame((prev) => ({
@@ -225,12 +244,32 @@ export function GameProvider({ children }: { children: ReactNode }) {
                 case OPPONENT_RECONNECTED:
                     setOpponentAway(null);
                     break;
+
+                case DRAW_OFFERED:
+                    setDrawOfferBy(p.by);
+                    break;
+
+                case DRAW_DECLINED:
+                    setDrawOfferBy(null);
+                    showNotice('Draw offer declined');
+                    break;
+
+                case GAME_NOTICE:
+                    showNotice(p?.message ?? 'Something happened');
+                    break;
+
+                case GAME_ABORTED:
+                    setDrawOfferBy(null);
+                    setOpponentAway(null);
+                    setClock((prev) => ({ ...prev, active: null }));
+                    setResult({ result: 'NONE', status: 'ABORTED', reason: 'abort' });
+                    break;
             }
         };
 
         socket.addEventListener('message', onMessage);
         return () => socket.removeEventListener('message', onMessage);
-    }, [socket, router, loadMoves, syncClock, myId]);
+    }, [socket, router, loadMoves, syncClock, myId, showNotice]);
 
     const send = useCallback(
         (obj: unknown) => {
@@ -303,11 +342,27 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (game) send({ type: EXIT_GAME, payload: { gameId: game.gameId } });
     }, [game, send]);
 
+    const offerDraw = useCallback(() => {
+        if (game) send({ type: OFFER_DRAW, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
+    const acceptDraw = useCallback(() => {
+        if (game) send({ type: ACCEPT_DRAW, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
+    const declineDraw = useCallback(() => {
+        if (game) send({ type: DECLINE_DRAW, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
+    const abortGame = useCallback(() => {
+        if (game) send({ type: ABORT_GAME, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
     const myColour: 'w' | 'b' = game && user && game.black.id === user.id ? 'b' : 'w';
 
     return (
         <GameContext.Provider
-            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway }}
+            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame }}
         >
             {children}
         </GameContext.Provider>
