@@ -10,7 +10,7 @@ import { useUser } from '@/hooks/useUser';
 import { useSocket } from '@/hooks/useSocket';
 import { useGame } from '@/hooks/useGame';
 import { Clock, useRemaining } from '@/components/Clock';
-import { OfflineBanner, OpponentAwayBanner } from '@/components/Banners';
+import { OfflineBanner, OpponentAwayBanner, AbortCountdown } from '@/components/Banners';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 
 function Centered({ children }: { children: ReactNode }) {
@@ -38,7 +38,7 @@ export default function Game() {
   const router = useRouter();
   const { user, loading } = useUser();
   const socket = useSocket();
-  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame } = useGame();
+  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline } = useGame();
 
   // Not logged in -> back to the landing page
   useEffect(() => {
@@ -160,6 +160,10 @@ export default function Game() {
           )
         )}
       </aside>
+
+      {!result && abortDeadline && (
+        <AbortCountdown until={abortDeadline} who={turn === 'w' ? 'White' : 'Black'} />
+      )}
 
       {confirmResign && !result && (
         <ConfirmDialog
