@@ -55,6 +55,7 @@ interface GameContextValue {
     acceptDraw: () => void;
     declineDraw: () => void;
     abortGame: () => void;
+    abortDeadline: number | null;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -97,6 +98,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (noticeTimer.current) clearTimeout(noticeTimer.current);
         noticeTimer.current = setTimeout(() => setNotice(null), 4000);
     }, []);
+
+    const [abortDeadline, setAbortDeadline] = useState<number | null>(null);
 
     const syncClock = useCallback(
         (total: number, p1Consumed: number, p2Consumed: number, turn: 'w' | 'b') => {
@@ -148,6 +151,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case INIT_GAME:
+                    setAbortDeadline(p.abortInMs ? Date.now() + p.abortInMs : null);
                     setDrawOfferBy(null);
                     setSearchState(null);
                     setResult(null);
@@ -183,12 +187,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
                             p.player2TimeConsumed,
                             chessRef.current.turn(),
                         );
+                        setAbortDeadline(p.abortInMs ? Date.now() + p.abortInMs : null);
                     } catch {
                         console.error('Server sent a move we cannot play', p.move);
                     }
                     break;
 
                 case GAME_JOINED:
+                    setAbortDeadline(p.abortInMs ? Date.now() + p.abortInMs : null);
                     setDrawOfferBy(p.drawOfferedBy ?? null);
                     setResult(null);
                     setNotFound(false);
@@ -204,6 +210,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case GAME_ENDED:
+                    setAbortDeadline(null);
                     setDrawOfferBy(null);
                     setOpponentAway(null);
                     if (p.whitePlayer && p.blackPlayer) {
@@ -258,12 +265,21 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     showNotice(p?.message ?? 'Something happened');
                     break;
 
-                case GAME_ABORTED:
+                case GAME_ABORTED: {
+                    setAbortDeadline(null);
                     setDrawOfferBy(null);
                     setOpponentAway(null);
                     setClock((prev) => ({ ...prev, active: null }));
-                    setResult({ result: 'NONE', status: 'ABORTED', reason: 'abort' });
+                    const who = p?.slow === 'w' ? 'White' : p?.slow === 'b' ? 'Black' : null;
+                    setResult({
+                        result: 'NONE',
+                        status: 'ABORTED',
+                        reason: who
+                            ? `${who} did not move in time. No result was recorded.`
+                            : 'No result was recorded.',
+                    });
                     break;
+                }
             }
         };
 
@@ -362,7 +378,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
     return (
         <GameContext.Provider
-            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame }}
+            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline }}
         >
             {children}
         </GameContext.Provider>
