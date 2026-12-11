@@ -27,7 +27,7 @@ export function GameEndModal({ result, myColour, isPlayer, onNewGame }: Props) {
             <div className="flex w-80 flex-col items-center gap-4 rounded-xl bg-neutral-800 p-8 text-center shadow-2xl">
                 <h2 className="text-3xl font-bold">{title}</h2>
                 <p className="text-neutral-400">
-                    {aborted ? 'No result was recorded' : `by ${result.reason}`}
+                    {aborted ? result.reason : `by ${result.reason}`}
                 </p>
                 <Button onClick={onNewGame}>New game</Button>
             </div>
