@@ -1,5 +1,5 @@
 import { Chess, Move, Square } from 'chess.js';
-import { DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_ALERT, GAME_ENDED, GAME_NOTICE, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED} from './messages';
+import { DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_ALERT, GAME_ENDED, GAME_NOTICE, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED } from './messages';
 import { db } from './db';
 import { randomUUID } from 'crypto';
 import { socketManager, User } from './SocketManager';
@@ -11,6 +11,7 @@ type GAME_RESULT = "WHITE_WINS" | "BLACK_WINS" | "DRAW";
 
 export const GAME_TIME_MS = 10 * 60 * 1000;
 const DISCONNECT_GRACE_MS = 30 * 1000;
+const FIRST_MOVES_TIMEOUT_MS = 30 * 1000;
 const PROMOTION_PIECES = ['q', 'r', 'b', 'n'] as const;
 
 export function isPromoting(chess: Chess, from: Square, to: Square) {
@@ -56,8 +57,10 @@ export class Game {
     public onEnd: ((gameId: string) => void) | null = null;
     public started = false; //true once the game starts
     public drawOfferedBy: string | null = null;
-    private lastOfferAtPly= new Map<string, number>();
-    public aborted= false;
+    private lastOfferAtPly = new Map<string, number>();
+    public aborted = false;
+    private startTimer: NodeJS.Timeout | null = null;
+    private startDeadline: number | null = null;
 
     constructor(player1UserId: string, player2UserId: string | null, gameId?: string, startTime?: Date) {
         this.player1UserId = player1UserId;
@@ -113,6 +116,7 @@ export class Game {
         this.started = true;
         this.resetAbandonTimer();
         this.resetMoveTimer();
+        this.resetStartTimer();
     }
 
     async updateSecondPlayer(player2UserId: string) {
@@ -164,10 +168,12 @@ export class Game {
                     fen: this.board.fen(),
                     moves: [],
                     timeMs: GAME_TIME_MS,
+                    abortInMs: FIRST_MOVES_TIMEOUT_MS,
                 },
             }),
         );
         this.started = true;
+        this.resetStartTimer();
     }
 
     async createGameInDb() {
@@ -284,6 +290,7 @@ export class Game {
                     move: played,
                     player1TimeConsumed: this.player1TimeConsumed,
                     player2TimeConsumed: this.player2TimeConsumed,
+                    abortInMs: this.moveCount + 1 < 2 ? FIRST_MOVES_TIMEOUT_MS : null,
                 },
             }),
         );
@@ -294,6 +301,7 @@ export class Game {
         }
 
         this.moveCount++;
+        this.resetStartTimer();
     }
 
     getPlayer1TimeConsumed() {
@@ -418,6 +426,7 @@ export class Game {
         this.disconnectTimers.forEach((t) => clearTimeout(t));
         this.disconnectTimers.clear();
         this.onEnd?.(this.gameId);
+        this.clearStartTimer();
     }
 
     // After rebuilding a game from the database: did the server crash right after the final move?
@@ -481,13 +490,35 @@ export class Game {
         socketManager.broadcast(this.gameId, JSON.stringify({ type: DRAW_DECLINED }));
     }
 
-    async abortGame(user: User) {
-        if (this.isFinished() || !this.started || !this.isPlayer(user.userId)) return;
-        if (this.moveCount >= 2) return; // too late to abort: resign instead
+    private clearStartTimer() {
+        if (this.startTimer) clearTimeout(this.startTimer);
+        this.startTimer = null;
+        this.startDeadline = null;
+    }
 
+    // While fewer than 2 moves have been played, each move must come within 30 seconds
+    // of the previous event, otherwise the game is aborted (no result).
+    private resetStartTimer() {
+        this.clearStartTimer();
+        if (this.moveCount >= 2 || this.isFinished()) return;
+
+        const slow = this.board.turn(); // the side that has to move now
+        this.startDeadline = Date.now() + FIRST_MOVES_TIMEOUT_MS;
+        this.startTimer = setTimeout(() => {
+            this.abortForInactivity(slow);
+        }, FIRST_MOVES_TIMEOUT_MS);
+    }
+
+    // milliseconds left before an automatic abort, or null if no such timer is running
+    getAbortInMs(): number | null {
+        if (!this.startDeadline) return null;
+        return Math.max(0, this.startDeadline - Date.now());
+    }
+
+    // Removes a game that barely started and tells everyone. Returns false if the database refused.
+    private async performAbort(slow?: 'w' | 'b'): Promise<boolean> {
         this.aborted = true; // block moves while we clean up
         try {
-            // an aborted game leaves no trace
             await db.$transaction([
                 db.move.deleteMany({ where: { gameId: this.gameId } }),
                 db.game.delete({ where: { id: this.gameId } }),
@@ -495,25 +526,43 @@ export class Game {
         } catch (e) {
             console.error('Could not abort game', e);
             this.aborted = false;
+            return false;
+        }
+
+        this.clearTimer();
+        this.clearMoveTimer();
+        this.clearStartTimer();
+        this.disconnectTimers.forEach((t) => clearTimeout(t));
+        this.disconnectTimers.clear();
+
+        socketManager.broadcast(
+            this.gameId,
+            JSON.stringify({ type: GAME_ABORTED, payload: { gameId: this.gameId, slow } }),
+        );
+        this.onEnd?.(this.gameId);
+        return true;
+    }
+
+    // a player pressed "Abort game"
+    async abortGame(user: User) {
+        if (this.isFinished() || !this.started || !this.isPlayer(user.userId)) return;
+        if (this.moveCount >= 2) return; // too late to abort: resign instead
+        const ok = await this.performAbort();
+        if (!ok) {
             user.socket.send(
                 JSON.stringify({
                     type: GAME_NOTICE,
                     payload: { message: 'Could not abort the game. Please try again.' },
                 }),
             );
-            return;
         }
+    }
 
-        this.clearTimer();
-        this.clearMoveTimer();
-        this.disconnectTimers.forEach((t) => clearTimeout(t));
-        this.disconnectTimers.clear();
-
-        socketManager.broadcast(
-            this.gameId,
-            JSON.stringify({ type: GAME_ABORTED, payload: { gameId: this.gameId } }),
-        );
-        this.onEnd?.(this.gameId);
+    // the player who had to move did not do it in time
+    private async abortForInactivity(slow: 'w' | 'b') {
+        if (this.isFinished() || this.moveCount >= 2) return;
+        const ok = await this.performAbort(slow);
+        if (!ok) this.resetStartTimer(); // the database refused: try again in 30 seconds
     }
 
     clearMoveTimer() {
