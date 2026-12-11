@@ -132,6 +132,10 @@ export default function Game() {
           active={!result && turn === myColour}
           ms={showClocks ? myMs : undefined}
         />
+        {!result && abortDeadline && (
+          <AbortCountdown until={abortDeadline} who={turn === 'w' ? 'White' : 'Black'} />
+        )}
+
 
         {isPlayer && !result && opponentOffered && (
           <div className="rounded-lg bg-neutral-800 p-3">
@@ -161,9 +165,6 @@ export default function Game() {
         )}
       </aside>
 
-      {!result && abortDeadline && (
-        <AbortCountdown until={abortDeadline} who={turn === 'w' ? 'White' : 'Black'} />
-      )}
 
       {confirmResign && !result && (
         <ConfirmDialog
