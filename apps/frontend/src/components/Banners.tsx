@@ -25,3 +25,20 @@ export function OpponentAwayBanner({ until }: { until: number }) {
     </div>
   );
 }
+
+export function AbortCountdown({ until, who }: { until: number; who: string }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, []);
+
+  const secs = Math.max(0, Math.ceil((until - now) / 1000));
+  return (
+    <div className="rounded-lg bg-neutral-800 px-4 py-2 text-sm text-neutral-300">
+      {who} must move within{' '}
+      <span className="font-mono font-semibold text-white">{secs}s</span> or the game is aborted.
+    </div>
+  );
+}
