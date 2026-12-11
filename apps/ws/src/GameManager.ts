@@ -290,6 +290,7 @@ export class GameManager {
                                 player2TimeConsumed: availableGame.getPlayer2TimeConsumed(),
                                 timeMs: GAME_TIME_MS,
                                 drawOfferedBy: availableGame.drawOfferedBy,
+                                abortInMs: availableGame.getAbortInMs(),
                             },
                         }),
                     );
