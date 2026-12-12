@@ -297,7 +297,7 @@ export class Game {
 
         const outcome = getOutcome(this.board);
         if (outcome) {
-            this.endGame('COMPLETED', outcome.result);
+            await this.endGame('COMPLETED', outcome.result);
         }
 
         this.moveCount++;
