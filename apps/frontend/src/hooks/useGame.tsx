@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BLACK, Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
-import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME, ABORT_GAME, ACCEPT_DRAW, DECLINE_DRAW, DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_NOTICE, OFFER_DRAW } from "@/lib/messages";
+import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME, ABORT_GAME, ACCEPT_DRAW, DECLINE_DRAW, DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_NOTICE, OFFER_DRAW, OFFER_REMATCH, ACCEPT_REMATCH, DECLINE_REMATCH, REMATCH_OFFERED, REMATCH_DECLINED, REMATCH_UNAVAILABLE } from "@/lib/messages";
 import { applyMove, describeEnd } from "@/lib/chess";
 
 export interface Player {
@@ -33,6 +33,8 @@ export interface ClockState {
 
 export type SearchStatus = 'idle' | 'searching' | 'waiting' | 'matched' | 'cancelling';
 
+export type RematchStatus = 'idle' | 'sent' | 'received' | 'gone';
+
 interface GameContextValue {
     game: GameInfo | null;
     fen: string;
@@ -56,6 +58,10 @@ interface GameContextValue {
     declineDraw: () => void;
     abortGame: () => void;
     abortDeadline: number | null;
+    rematch: RematchStatus;
+    offerRematch: () => void;
+    acceptRematch: () => void;
+    declineRematch: () => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -93,13 +99,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const [notice, setNotice] = useState<string | null>(null);
     const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    const [abortDeadline, setAbortDeadline] = useState<number | null>(null);
+    const [rematch, setRematch] = useState<RematchStatus>('idle');
+
     const showNotice = useCallback((text: string) => {
         setNotice(text);
         if (noticeTimer.current) clearTimeout(noticeTimer.current);
         noticeTimer.current = setTimeout(() => setNotice(null), 4000);
     }, []);
-
-    const [abortDeadline, setAbortDeadline] = useState<number | null>(null);
 
     const syncClock = useCallback(
         (total: number, p1Consumed: number, p2Consumed: number, turn: 'w' | 'b') => {
@@ -151,6 +158,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case INIT_GAME:
+                    setRematch('idle');
                     setAbortDeadline(p.abortInMs ? Date.now() + p.abortInMs : null);
                     setDrawOfferBy(null);
                     setSearchState(null);
@@ -210,6 +218,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case GAME_ENDED:
+                    setRematch(
+                        p.rematchAvailable === false ? 'gone' : p.rematchOfferedBy
+                            ? (p.rematchOfferedBy === myId ? 'sent' : 'received')
+                            : 'idle',
+                    );
                     setAbortDeadline(null);
                     setDrawOfferBy(null);
                     setOpponentAway(null);
@@ -280,6 +293,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     });
                     break;
                 }
+
+                case REMATCH_OFFERED:
+                    if (p.by !== myId) setRematch('received');
+                    break;
+
+                case REMATCH_DECLINED:
+                    setRematch('gone');
+                    showNotice('Rematch declined');
+                    break;
+
+                case REMATCH_UNAVAILABLE:
+                    setRematch('gone');
+                    showNotice('Rematch is no longer available');
+                    break;
             }
         };
 
@@ -374,11 +401,27 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (game) send({ type: ABORT_GAME, payload: { gameId: game.gameId } });
     }, [game, send]);
 
+    const offerRematch = useCallback(() => {
+        if (!game) return;
+        setRematch('sent');
+        send({ type: OFFER_REMATCH, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
+    const acceptRematch = useCallback(() => {
+        if (game) send({ type: ACCEPT_REMATCH, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
+    const declineRematch = useCallback(() => {
+        if (!game) return;
+        setRematch('gone');
+        send({ type: DECLINE_REMATCH, payload: { gameId: game.gameId } });
+    }, [game, send]);
+
     const myColour: 'w' | 'b' = game && user && game.black.id === user.id ? 'b' : 'w';
 
     return (
         <GameContext.Provider
-            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline }}
+            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline, rematch, offerRematch, acceptRematch, declineRematch }}
         >
             {children}
         </GameContext.Provider>
