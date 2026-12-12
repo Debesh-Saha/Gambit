@@ -38,17 +38,21 @@ export default function Game() {
   const router = useRouter();
   const { user, loading } = useUser();
   const socket = useSocket();
-  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline } = useGame();
+  const { game, fen, moves, result, notFound, message, myColour, findGame, joinGame, sendMove, resign, clock, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline, rematch, offerRematch, acceptRematch, declineRematch } = useGame();
 
   // Not logged in -> back to the landing page
   useEffect(() => {
     if (!loading && !user) router.replace('/');
   }, [loading, user, router]);
 
-  // Opened a real game link (refresh / shared link) and we don't have it -> ask the server
+  // Opened a real game link (refresh / shared link) and we don't have it -> ask the server.
+  // Skip when we already hold a LIVE game: the URL is just about to catch up (rematch, resume).
   useEffect(() => {
-    if (gameId !== 'random' && socket && game?.gameId !== gameId) joinGame(gameId);
-  }, [gameId, socket, game?.gameId, joinGame]);
+    if (gameId === 'random' || !socket) return;
+    if (game?.gameId === gameId) return;
+    if (game && !result) return;
+    joinGame(gameId);
+  }, [gameId, socket, game, result, joinGame]);
 
   const whiteMs = useRemaining(clock, 'w');
   const blackMs = useRemaining(clock, 'b');
@@ -184,7 +188,12 @@ export default function Game() {
           result={result}
           myColour={myColour}
           isPlayer={isPlayer}
+          rematch={rematch}
+          notice={notice}
           onNewGame={() => router.push('/game/random')}
+          onOfferRematch={offerRematch}
+          onAcceptRematch={acceptRematch}
+          onDeclineRematch={declineRematch}
         />
       )}
     </main>
