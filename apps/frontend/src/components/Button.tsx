@@ -3,6 +3,7 @@ import { ButtonHTMLAttributes } from 'react';
 const styles = {
   primary: 'bg-green-600 hover:bg-green-500',
   danger: 'bg-red-600 hover:bg-red-500',
+  secondary: 'bg-neutral-700 hover:bg-neutral-600'
 };
 
 export function Button({
