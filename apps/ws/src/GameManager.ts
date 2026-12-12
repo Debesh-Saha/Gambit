@@ -190,18 +190,18 @@ export class GameManager {
                 }
 
                 if (message.type === MOVE) {
-                    const game = this.games.find((g) => g.gameId === message.payload?.gameId);
+                    const gameId = message.payload?.gameId;
+                    const game = this.games.find((game) => game.gameId === gameId);
                     if (game) {
                         await game.makeMove(user, message.payload.move);
-                        if (game.result) this.removeGame(game.gameId);
                     }
                 }
 
                 if (message.type === EXIT_GAME) {
-                    const game = this.games.find((g) => g.gameId === message.payload?.gameId);
+                    const gameId = message.payload?.gameId;
+                    const game = this.games.find((game) => game.gameId === gameId);
                     if (game) {
                         await game.exitGame(user);
-                        if (game.result) this.removeGame(game.gameId);
                     }
                 }
 
