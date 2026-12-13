@@ -1,33 +1,24 @@
 import { WebSocket } from "ws";
-import { GAME_OVER, INIT_GAME, JOIN_GAME, MOVE, OPPONENT_DISCONNECTED, JOIN_ROOM, GAME_JOINED, GAME_NOT_FOUND, GAME_ALERT, GAME_ADDED, GAME_ENDED, EXIT_GAME, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, ACTIVE_GAME, RESUME_GAME, OFFER_DRAW, ACCEPT_DRAW, DECLINE_DRAW, ABORT_GAME, OFFER_REMATCH, ACCEPT_REMATCH, DECLINE_REMATCH, REMATCH_OFFERED, REMATCH_DECLINED, REMATCH_UNAVAILABLE } from "./messages";
-import { Square } from "chess.js";
+import {ABORT_GAME,ACCEPT_DRAW,ACTIVE_GAME,DECLINE_DRAW,EXIT_GAME,GAME_ENDED,GAME_JOINED,GAME_NOT_FOUND,JOIN_ROOM,MOVE,OFFER_DRAW,RESUME_GAME,} from "./messages";
 import { socketManager, User } from "./SocketManager";
-import { Game, isPromoting, GAME_TIME_MS } from "./Game";
+import { Game, GAME_TIME_MS } from "./Game";
 import { db } from "./db";
 import { GameStatus } from "@repo/db";
+import { InviteManager } from "./features/invites";
+import { RematchManager } from "./features/rematch";
+import { Matchmaker } from "./features/matchmaking";
+import type { MatchHost } from "./features/host";
 
-const RECENT_GAME_TTL_MS = 2 * 60 * 1000; //Rematch time window..
+type ClientMessage = { type: string; payload?: any };
 
-interface RematchRecord {
-    whiteId: string;
-    blackId: string;
-    offeredBy: string | null;
-    timer: NodeJS.Timeout;
-}
+export class GameManager implements MatchHost {
+    private games: Game[] = [];
+    private users: User[] = [];
 
-export class GameManager {
-    private games: Game[];
-    private pendingGameId: string | null;
-    private users: User[];
-    private pendingUser: User | null;
-    private rematches = new Map<string, RematchRecord>();
+    private invites = new InviteManager(this);
+    private rematch = new RematchManager(this);
+    private matchmaker = new Matchmaker(this);
 
-    constructor() {
-        this.games = [];
-        this.pendingGameId = null;
-        this.users = [];
-        this.pendingUser = null;
-    }
 
     addUser(user: User) {
         this.users.push(user);
@@ -35,21 +26,16 @@ export class GameManager {
     }
 
     removeUser(socket: WebSocket) {
-        const user = this.users.find((user) => user.socket === socket);
+        const user = this.users.find((u) => u.socket === socket);
         if (!user) {
             console.error("User not found?");
             return;
         }
-        this.users = this.users.filter((user) => user.socket !== socket);
-        this.cancelPendingGame(user, false);
+        this.users = this.users.filter((u) => u.socket !== socket);
+        this.matchmaker.cancel(user, false);
 
         // was this connection part of a live game?
-        const game = this.games.find(
-            (g) =>
-                !g.result &&
-                g.player2UserId &&
-                (g.player1UserId === user.userId || g.player2UserId === user.userId),
-        );
+        const game = this.findActiveGame(user.userId);
 
         socketManager.removeUser(user);
 
@@ -59,50 +45,77 @@ export class GameManager {
         }
     }
 
-    private cancelPendingGame(user: User, leaveRoom: boolean): boolean {
-        // only the player who is actually waiting (this very socket) can cancel
-        if (!this.pendingGameId || this.pendingUser?.socket !== user.socket) return false;
 
-        this.removeGame(this.pendingGameId);
-        this.pendingGameId = null;
-        this.pendingUser = null;
-        if (leaveRoom) socketManager.removeUser(user);
-        return true;
-    }
-
-    //The live game this aacount is playing right now.. if any..
-    private findActiveGame(userId: string): Game | undefined {
-        return this.games.find(
-            (g) =>
-                !g.result &&
-                g.player2UserId &&
-                (g.player1UserId === userId || g.player2UserId === userId),
-        );
-    }
-
-    //Put this connection back into the player's game and.. if it is running send them there..
-    private resumeActiveGame(user: User) {
-        const game = this.findActiveGame(user.userId);
-        if (!game) return;
-
-        socketManager.addUser(user, game.gameId); //So this connection gets every message of the game
-        game.playerReconnected(user.userId);      //Cancels a running "come back" countdown
-
-        if (game.started) {
-            user.socket.send(
-                JSON.stringify({ type: ACTIVE_GAME, payload: { gameId: game.gameId } }),
-            );
+    sendToUser(userId: string, payload: unknown) {
+        const text = JSON.stringify(payload);
+        for (const u of this.users) {
+            if (u.userId === userId && u.socket.readyState === WebSocket.OPEN) {
+                u.socket.send(text);
+            }
         }
-        //If it hasn't started yet the INIT_GAME announcement is still coming and will reach this connection..
+    }
+
+    isConnected(userId: string): boolean {
+        return this.users.some((u) => u.userId === userId);
+    }
+
+    hasActiveGame(userId: string): boolean {
+        return !!this.findActiveGame(userId);
+    }
+
+    isSearching(userId: string): boolean {
+        return this.matchmaker.isSearching(userId);
+    }
+
+    isBusy(userId: string): boolean {
+        return this.hasActiveGame(userId) || this.isSearching(userId);
+    }
+
+    addGame(game: Game) {
+        game.onEnd = (id) => this.handleGameEnd(id);
+        this.games.push(game);
+    }
+
+    findGame(gameId: string): Game | undefined {
+        return this.games.find((g) => g.gameId === gameId);
     }
 
     removeGame(gameId: string) {
         this.games = this.games.filter((g) => g.gameId !== gameId);
     }
 
+    resumeActiveGame(user: User) {
+        const game = this.findActiveGame(user.userId);
+        if (!game) return;
+
+        socketManager.addUser(user, game.gameId); // so this connection gets every message of the game
+        game.playerReconnected(user.userId);      // cancels a running "come back" countdown
+
+        if (game.started) {
+            user.socket.send(
+                JSON.stringify({ type: ACTIVE_GAME, payload: { gameId: game.gameId } }),
+            );
+        }
+        // if it has not started yet the INIT_GAME announcement is still coming and will reach this connection
+    }
+
+    // one place that starts a game between two known players (rematch and invite use it)
+
+    async startGameBetween(whiteId: string, blackId: string) {
+        const game = new Game(whiteId, null);
+        this.addGame(game);
+
+        // every open connection of both players joins the new room
+        for (const u of this.users) {
+            if (u.userId === whiteId || u.userId === blackId) socketManager.addUser(u, game.gameId);
+        }
+        await game.updateSecondPlayer(blackId); // sends INIT_GAME to both
+    }
+
+
     private addHandler(user: User) {
         user.socket.on("message", async (data) => {
-            let message;
+            let message: ClientMessage;
 
             try {
                 message = JSON.parse(data.toString());
@@ -113,246 +126,18 @@ export class GameManager {
             if (!message || typeof message.type !== "string") return;
 
             try {
-                if (message.type === INIT_GAME) {
-                    if (this.findActiveGame(user.userId)) {
-                        this.resumeActiveGame(user);
-                        return;
-                    }
-                    let pendingGame = this.pendingGameId
-                        ? this.games.find((x) => x.gameId === this.pendingGameId)
-                        : undefined;
-
-                    if (!pendingGame || pendingGame.player2UserId) {
-                        pendingGame = undefined;
-                        this.pendingGameId = null;
-                        this.pendingUser = null;
-                    }
-
-                    if (pendingGame) {
-                        if (user.userId === pendingGame.player1UserId) {
-                            user.socket.send(
-                                JSON.stringify({
-                                    type: GAME_ALERT,
-                                    payload: {
-                                        message: "You are already searching for a game in another tab.",
-                                    },
-                                }),
-                            );
-                            return;
-                        }
-                        socketManager.addUser(user, pendingGame.gameId);
-                        // clear BEFORE the await, so nobody else can grab the same game
-                        this.pendingGameId = null;
-                        this.pendingUser = null;
-                        // tell both players right away, before the slow database step
-                        socketManager.broadcast(
-                            pendingGame.gameId,
-                            JSON.stringify({ type: MATCH_FOUND }),
-                        );
-                        await pendingGame.updateSecondPlayer(user.userId);
-                    } else {
-                        const game = new Game(user.userId, null);
-                        game.onEnd = (id) => this.handleGameEnd(id);
-                        this.games.push(game);
-                        this.pendingGameId = game.gameId;
-                        this.pendingUser = user;
-                        socketManager.addUser(user, game.gameId);
-                        socketManager.broadcast(
-                            game.gameId,
-                            JSON.stringify({
-                                type: GAME_ADDED,
-                                gameId: game.gameId,
-                            }),
-                        );
-                    }
-                }
-
-                if (message.type === OFFER_DRAW || message.type === ACCEPT_DRAW || message.type === DECLINE_DRAW || message.type === ABORT_GAME) {
-                    const game = this.games.find((g) => g.gameId === message.payload?.gameId);
-                    if (!game) return;
-
-                    if (message.type === OFFER_DRAW) game.offerDraw(user);
-                    if (message.type === ACCEPT_DRAW) await game.acceptDraw(user);
-                    if (message.type === DECLINE_DRAW) game.declineDraw(user);
-                    if (message.type === ABORT_GAME) await game.abortGame(user);
-                }
-
-                if (message.type === CANCEL_SEARCH) {
-                    const cancelled = this.cancelPendingGame(user, true);
-                    // if it was too late to cancel, say nothing: the game start message follows
-                    if (cancelled) {
-                        user.socket.send(JSON.stringify({ type: SEARCH_CANCELLED }));
-                    }
-                }
+                if (await this.invites.handle(user, message)) return;
+                if (await this.rematch.handle(user, message)) return;
+                if (await this.matchmaker.handle(user, message)) return;
+                if (await this.handleGameMessage(user, message)) return;
 
                 if (message.type === RESUME_GAME) {
                     this.resumeActiveGame(user);
-                }
-
-                if (message.type === MOVE) {
-                    const gameId = message.payload?.gameId;
-                    const game = this.games.find((game) => game.gameId === gameId);
-                    if (game) {
-                        await game.makeMove(user, message.payload.move);
-                    }
-                }
-
-                if (message.type === EXIT_GAME) {
-                    const gameId = message.payload?.gameId;
-                    const game = this.games.find((game) => game.gameId === gameId);
-                    if (game) {
-                        await game.exitGame(user);
-                    }
+                    return;
                 }
 
                 if (message.type === JOIN_ROOM) {
-                    const gameId = message.payload?.gameId;
-                    if (!gameId) return;
-
-                    let availableGame = this.games.find((game) => game.gameId === gameId);
-
-                    const gameFromDb = await db.game.findUnique({
-                        where: { id: gameId },
-                        include: {
-                            moves: {
-                                orderBy: {
-                                    moveNumber: "asc",
-                                },
-                            },
-                            blackPlayer: true,
-                            whitePlayer: true,
-                        },
-                    });
-
-                    if (availableGame && !availableGame.player2UserId) {
-                        socketManager.addUser(user, availableGame.gameId);
-                        await availableGame.updateSecondPlayer(user.userId);
-                        return;
-                    }
-
-                    if (!gameFromDb) {
-                        user.socket.send(
-                            JSON.stringify({
-                                type: GAME_NOT_FOUND,
-                            }),
-                        );
-                        return;
-                    }
-
-                    if (gameFromDb.status !== GameStatus.IN_PROGRESS) {
-                        user.socket.send(
-                            JSON.stringify({
-                                type: GAME_ENDED,
-                                payload: {
-                                    result: gameFromDb.result,
-                                    status: gameFromDb.status,
-                                    moves: gameFromDb.moves,
-                                    rematchAvailable: this.rematches.has(gameId),
-                                    rematchOfferedBy: this.rematches.get(gameId)?.offeredBy ?? null,
-                                    blackPlayer: {
-                                        id: gameFromDb.blackPlayer.id,
-                                        name: gameFromDb.blackPlayer.name,
-                                    },
-                                    whitePlayer: {
-                                        id: gameFromDb.whitePlayer.id,
-                                        name: gameFromDb.whitePlayer.name,
-                                    },
-                                },
-                            }),
-                        );
-                        return;
-                    }
-
-                    if (!availableGame) {
-                        const game = new Game(
-                            gameFromDb?.whitePlayerId!,
-                            gameFromDb?.blackPlayerId!,
-                            gameFromDb.id,
-                            gameFromDb.startAt,
-                        );
-                        game.onEnd = (id) => this.handleGameEnd(id);
-
-                        game.seedMoves(gameFromDb?.moves || []);
-                        this.games.push(game);
-                        availableGame = game;
-
-                        // Recovery: server may have crashed right after the final move
-                        socketManager.addUser(user, gameId);
-                        if (await game.finishIfOver()) return;
-                    }
-
-                    console.log(availableGame.getPlayer1TimeConsumed());
-                    console.log(availableGame.getPlayer2TimeConsumed());
-
-                    user.socket.send(
-                        JSON.stringify({
-                            type: GAME_JOINED,
-                            payload: {
-                                gameId,
-                                moves: gameFromDb.moves,
-                                blackPlayer: {
-                                    id: gameFromDb.blackPlayer.id,
-                                    name: gameFromDb.blackPlayer.name,
-                                },
-                                whitePlayer: {
-                                    id: gameFromDb.whitePlayer.id,
-                                    name: gameFromDb.whitePlayer.name,
-                                },
-                                player1TimeConsumed: availableGame.getPlayer1TimeConsumed(),
-                                player2TimeConsumed: availableGame.getPlayer2TimeConsumed(),
-                                timeMs: GAME_TIME_MS,
-                                drawOfferedBy: availableGame.drawOfferedBy,
-                                abortInMs: availableGame.getAbortInMs(),
-                            },
-                        }),
-                    );
-
-                    socketManager.addUser(user, gameId);
-                    availableGame.playerReconnected(user.userId);
-                }
-
-                if (message.type === OFFER_REMATCH || message.type === ACCEPT_REMATCH || message.type === DECLINE_REMATCH) {
-                    const gameId = message.payload?.gameId;
-                    if (typeof gameId !== "string") return;
-
-                    const record = this.rematches.get(gameId);
-                    const isPlayer =
-                        !!record && (record.whiteId === user.userId || record.blackId === user.userId);
-
-                    if (!record || !isPlayer) {
-                        if (message.type !== DECLINE_REMATCH) {
-                            user.socket.send(
-                                JSON.stringify({ type: REMATCH_UNAVAILABLE, payload: { gameId } }),
-                            );
-                        }
-                        return;
-                    }
-
-                    const opponentId = record.whiteId === user.userId ? record.blackId : record.whiteId;
-
-                    if (message.type === OFFER_REMATCH) {
-                        if (record.offeredBy === user.userId) return; // already asked
-                        if (record.offeredBy === opponentId) {        // both want it: go
-                            await this.startRematch(gameId, record);
-                            return;
-                        }
-                        record.offeredBy = user.userId;
-                        this.sendToUser(opponentId, {
-                            type: REMATCH_OFFERED,
-                            payload: { gameId, by: user.userId },
-                        });
-                    }
-
-                    if (message.type === ACCEPT_REMATCH) {
-                        if (record.offeredBy !== opponentId) return; // nothing to accept
-                        await this.startRematch(gameId, record);
-                    }
-
-                    if (message.type === DECLINE_REMATCH) {
-                        if (record.offeredBy !== opponentId) return;
-                        this.dropRematch(gameId);
-                        this.sendToUser(opponentId, { type: REMATCH_DECLINED, payload: { gameId } });
-                    }
+                    await this.joinRoom(user, message.payload?.gameId);
                 }
             } catch (err) {
                 console.error("Error handling message", message.type, err);
@@ -360,72 +145,130 @@ export class GameManager {
         });
     }
 
-    // send to every open connection of one player (works after refresh, second tab)
-    private sendToUser(userId: string, payload: unknown) {
-        const text = JSON.stringify(payload);
-        for (const u of this.users) {
-            if (u.userId === userId && u.socket.readyState === WebSocket.OPEN) {
-                u.socket.send(text);
-            }
+    private async handleGameMessage(user: User, message: ClientMessage): Promise<boolean> {
+        const game = this.findGame(message.payload?.gameId);
+        switch (message.type) {
+            case MOVE:
+                if (game) await game.makeMove(user, message.payload.move);
+                return true;
+            case EXIT_GAME:
+                if (game) await game.exitGame(user);
+                return true;
+            case OFFER_DRAW:
+                game?.offerDraw(user);
+                return true;
+            case ACCEPT_DRAW:
+                await game?.acceptDraw(user);
+                return true;
+            case DECLINE_DRAW:
+                game?.declineDraw(user);
+                return true;
+            case ABORT_GAME:
+                await game?.abortGame(user);
+                return true;
+            default:
+                return false;
         }
     }
 
-    // a Game calls this when it ends any way: forget it, keep short rematch window
-    private handleGameEnd(gameId: string) {
-        const game = this.games.find((g) => g.gameId === gameId);
-        this.removeGame(gameId);
-        if (!game || !game.result || game.aborted || !game.player2UserId) return;
 
-        const timer = setTimeout(() => this.expireRematch(gameId), RECENT_GAME_TTL_MS);
-        timer.unref(); // do not keep the process alive
-        this.rematches.set(gameId, {
-            whiteId: game.player1UserId,
-            blackId: game.player2UserId,
-            offeredBy: null,
-            timer,
+    private async joinRoom(user: User, gameId: string | undefined) {
+        if (!gameId) return;
+
+        let availableGame = this.findGame(gameId);
+
+        const gameFromDb = await db.game.findUnique({
+            where: { id: gameId },
+            include: {
+                moves: { orderBy: { moveNumber: "asc" } },
+                blackPlayer: true,
+                whitePlayer: true,
+            },
         });
-    }
 
-    private dropRematch(gameId: string) {
-        const record = this.rematches.get(gameId);
-        if (!record) return;
-        clearTimeout(record.timer);
-        this.rematches.delete(gameId);
-    }
-
-    private expireRematch(gameId: string) {
-        const record = this.rematches.get(gameId);
-        if (!record) return;
-        this.rematches.delete(gameId);
-        if (record.offeredBy) {
-            const msg = { type: REMATCH_UNAVAILABLE, payload: { gameId } };
-            this.sendToUser(record.whiteId, msg);
-            this.sendToUser(record.blackId, msg);
-        }
-    }
-
-    private async startRematch(oldGameId: string, record: RematchRecord) {
-        this.dropRematch(oldGameId);
-
-        const white = record.blackId; // colours swap
-        const black = record.whiteId;
-        const busy = (id: string) => !!this.findActiveGame(id) || this.pendingUser?.userId === id;
-
-        if (busy(white) || busy(black)) {
-            const msg = { type: REMATCH_UNAVAILABLE, payload: { gameId: oldGameId } };
-            this.sendToUser(white, msg);
-            this.sendToUser(black, msg);
+        if (availableGame && !availableGame.player2UserId) {
+            socketManager.addUser(user, availableGame.gameId);
+            await availableGame.updateSecondPlayer(user.userId);
             return;
         }
 
-        const game = new Game(white, null);
-        game.onEnd = (id) => this.handleGameEnd(id);
-        this.games.push(game);
-
-        // every open connection of both players joins the new room
-        for (const u of this.users) {
-            if (u.userId === white || u.userId === black) socketManager.addUser(u, game.gameId);
+        if (!gameFromDb) {
+            user.socket.send(JSON.stringify({ type: GAME_NOT_FOUND }));
+            return;
         }
-        await game.updateSecondPlayer(black); // sends INIT_GAME to both
+
+        const blackPlayer = { id: gameFromDb.blackPlayer.id, name: gameFromDb.blackPlayer.name };
+        const whitePlayer = { id: gameFromDb.whitePlayer.id, name: gameFromDb.whitePlayer.name };
+
+        if (gameFromDb.status !== GameStatus.IN_PROGRESS) {
+            user.socket.send(
+                JSON.stringify({
+                    type: GAME_ENDED,
+                    payload: {
+                        result: gameFromDb.result,
+                        status: gameFromDb.status,
+                        moves: gameFromDb.moves,
+                        ...this.rematch.info(gameId),
+                        blackPlayer,
+                        whitePlayer,
+                    },
+                }),
+            );
+            return;
+        }
+
+        if (!availableGame) {
+            const game = new Game(
+                gameFromDb.whitePlayerId!,
+                gameFromDb.blackPlayerId!,
+                gameFromDb.id,
+                gameFromDb.startAt,
+            );
+            game.seedMoves(gameFromDb.moves || []);
+            this.addGame(game);
+            availableGame = game;
+
+            // recovery: server may have crashed right after the final move
+            socketManager.addUser(user, gameId);
+            if (await game.finishIfOver()) return;
+        }
+
+        user.socket.send(
+            JSON.stringify({
+                type: GAME_JOINED,
+                payload: {
+                    gameId,
+                    moves: gameFromDb.moves,
+                    blackPlayer,
+                    whitePlayer,
+                    player1TimeConsumed: availableGame.getPlayer1TimeConsumed(),
+                    player2TimeConsumed: availableGame.getPlayer2TimeConsumed(),
+                    timeMs: GAME_TIME_MS,
+                    drawOfferedBy: availableGame.drawOfferedBy,
+                    abortInMs: availableGame.getAbortInMs(),
+                },
+            }),
+        );
+
+        socketManager.addUser(user, gameId);
+        availableGame.playerReconnected(user.userId);
+    }
+
+
+    // the live game this account is playing right now, if any
+    private findActiveGame(userId: string): Game | undefined {
+        return this.games.find(
+            (g) =>
+                !g.result &&
+                g.player2UserId &&
+                (g.player1UserId === userId || g.player2UserId === userId),
+        );
+    }
+
+    // a Game calls this when it ends any way: forget it, keep a short rematch window
+    private handleGameEnd(gameId: string) {
+        const game = this.findGame(gameId);
+        this.removeGame(gameId);
+        if (game) this.rematch.recordFinished(game);
     }
 }
