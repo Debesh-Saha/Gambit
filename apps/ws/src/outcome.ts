@@ -1,4 +1,4 @@
-import { Chess } from "chess.js";
+import { Chess, Square } from "chess.js";
 
 export type GameResult = 'WHITE_WINS' | 'BLACK_WINS' | 'DRAW';
 export type EndReason = 'checkmate' | 'stalemate' | 'insufficient_material' | 'threefold_repetition' | 'fifty_move_rule';
@@ -47,4 +47,19 @@ export function timeoutResult(board: Chess, loser: 'w' | 'b'): GameResult {
 
     if (cannotMate) return 'DRAW';
     return winner === 'w' ? 'WHITE_WINS' : 'BLACK_WINS';
+}
+
+// Is this move a pawn reaching the last rank (so the player must pick a piece)?
+export function isPromoting(chess: Chess, from: Square, to: Square): boolean {
+    if (!from) return false;
+
+    const piece = chess.get(from);
+    if (piece?.type !== 'p') return false;
+    if (piece.color !== chess.turn()) return false;
+    if (!['1', '8'].some((it) => to.endsWith(it))) return false;
+
+    return chess
+        .moves({ square: from, verbose: true })
+        .map((it) => it.to)
+        .includes(to);
 }
