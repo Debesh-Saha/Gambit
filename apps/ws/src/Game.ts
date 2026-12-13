@@ -1,43 +1,14 @@
-import { Chess, Move, Square } from 'chess.js';
+import { Chess, Move } from 'chess.js';
 import { DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_ALERT, GAME_ENDED, GAME_NOTICE, INIT_GAME, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED } from './messages';
 import { db } from './db';
 import { randomUUID } from 'crypto';
 import { socketManager, User } from './SocketManager';
 import { AuthProvider } from '@repo/db';
-import { getOutcome, timeoutResult } from './outcome';
+import { getOutcome, isPromoting, timeoutResult } from './outcome';
+import {ABANDON_AFTER_MS,DISCONNECT_GRACE_MS,FIRST_MOVES_TIMEOUT_MS,GAME_TIME_MS,PROMOTION_PIECES,} from './constants';
 
 type GAME_STATUS = 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | 'TIME_UP' | 'PLAYER_EXIT';
 type GAME_RESULT = "WHITE_WINS" | "BLACK_WINS" | "DRAW";
-
-export const GAME_TIME_MS = 10 * 60 * 1000;
-const DISCONNECT_GRACE_MS = 30 * 1000;
-const FIRST_MOVES_TIMEOUT_MS = 30 * 1000;
-const PROMOTION_PIECES = ['q', 'r', 'b', 'n'] as const;
-
-export function isPromoting(chess: Chess, from: Square, to: Square) {
-    if (!from) {
-        return false;
-    }
-
-    const piece = chess.get(from);
-
-    if (piece?.type !== 'p') {
-        return false;
-    }
-
-    if (piece.color !== chess.turn()) {
-        return false;
-    }
-
-    if (!['1', '8'].some((it) => to.endsWith(it))) {
-        return false;
-    }
-
-    return chess
-        .moves({ square: from, verbose: true })
-        .map((it) => it.to)
-        .includes(to);
-}
 
 export class Game {
     public gameId: string;
@@ -84,7 +55,6 @@ export class Game {
         createdAt: Date;
         san: string | null;
     }[]) {
-        console.log(moves);
         moves.forEach((move) => {
             try {
                 // replay by SAN: it carries the promotion piece (e8=N), which from/to alone does not
@@ -324,7 +294,7 @@ export class Game {
         }
         this.timer = setTimeout(() => {
             this.endGame("ABANDONED", this.board.turn() === 'b' ? 'WHITE_WINS' : 'BLACK_WINS');
-        }, 60 * 1000); //For testing purpose- 60*1000*10 but for dev- 60*1000
+        }, ABANDON_AFTER_MS);
     }
 
     async resetMoveTimer() {

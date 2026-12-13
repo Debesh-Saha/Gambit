@@ -1,7 +1,8 @@
 import { WebSocket } from "ws";
 import {ABORT_GAME,ACCEPT_DRAW,ACTIVE_GAME,DECLINE_DRAW,EXIT_GAME,GAME_ENDED,GAME_JOINED,GAME_NOT_FOUND,JOIN_ROOM,MOVE,OFFER_DRAW,RESUME_GAME,} from "./messages";
 import { socketManager, User } from "./SocketManager";
-import { Game, GAME_TIME_MS } from "./Game";
+import { Game } from "./Game";
+import { GAME_TIME_MS } from "./constants";
 import { db } from "./db";
 import { GameStatus } from "@repo/db";
 import { InviteManager } from "./features/invites";

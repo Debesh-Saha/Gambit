@@ -2,8 +2,7 @@ import { randomBytes } from "crypto";
 import {CANCEL_INVITE,CREATE_INVITE,GAME_ALERT,INVITE_CANCELLED,INVITE_CREATED,INVITE_INVALID,JOIN_INVITE,} from "../messages";
 import type { User } from "../SocketManager";
 import type { MatchHost } from "./host";
-
-const INVITE_TTL_MS = 10 * 60 * 1000; // how long an invite link lives
+import { INVITE_TTL_MS } from "../constants";
 
 interface Invite {
     code: string;

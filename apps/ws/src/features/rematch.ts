@@ -2,8 +2,7 @@ import type { Game } from "../Game";
 import { ACCEPT_REMATCH, DECLINE_REMATCH, OFFER_REMATCH, REMATCH_DECLINED, REMATCH_OFFERED, REMATCH_UNAVAILABLE, } from "../messages";
 import type { User } from "../SocketManager";
 import type { MatchHost } from "./host";
-
-const RECENT_GAME_TTL_MS = 2 * 60 * 1000; // rematch time window
+import { RECENT_GAME_TTL_MS } from "../constants";
 
 interface RematchRecord {
     whiteId: string;
