@@ -1,12 +1,5 @@
 import type { Game } from "../Game";
-import {
-    ACCEPT_REMATCH,
-    DECLINE_REMATCH,
-    OFFER_REMATCH,
-    REMATCH_DECLINED,
-    REMATCH_OFFERED,
-    REMATCH_UNAVAILABLE,
-} from "../messages";
+import { ACCEPT_REMATCH, DECLINE_REMATCH, OFFER_REMATCH, REMATCH_DECLINED, REMATCH_OFFERED, REMATCH_UNAVAILABLE, } from "../messages";
 import type { User } from "../SocketManager";
 import type { MatchHost } from "./host";
 
@@ -26,7 +19,7 @@ const REMATCH_MESSAGES = [OFFER_REMATCH, ACCEPT_REMATCH, DECLINE_REMATCH];
 export class RematchManager {
     private records = new Map<string, RematchRecord>(); // old gameId -> record
 
-    constructor(private host: MatchHost) {}
+    constructor(private host: MatchHost) { }
 
     // true = it was a rematch message, the caller can stop looking
     async handle(user: User, message: ClientMessage): Promise<boolean> {

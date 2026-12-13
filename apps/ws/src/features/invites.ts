@@ -1,13 +1,5 @@
 import { randomBytes } from "crypto";
-import {
-    CANCEL_INVITE,
-    CREATE_INVITE,
-    GAME_ALERT,
-    INVITE_CANCELLED,
-    INVITE_CREATED,
-    INVITE_INVALID,
-    JOIN_INVITE,
-} from "../messages";
+import {CANCEL_INVITE,CREATE_INVITE,GAME_ALERT,INVITE_CANCELLED,INVITE_CREATED,INVITE_INVALID,JOIN_INVITE,} from "../messages";
 import type { User } from "../SocketManager";
 import type { MatchHost } from "./host";
 
