@@ -5,9 +5,9 @@ import { BACKEND_URL } from '@/lib/config';
 import { error } from 'console';
 
 export interface User{
-    id: String;
-    name: String;
-    token: String;
+    id: string;
+    name: string;
+    token: string;
     isGuest: boolean;
 }
 
