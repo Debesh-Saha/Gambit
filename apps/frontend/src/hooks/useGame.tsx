@@ -2,11 +2,23 @@
 
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BLACK, Chess } from "chess.js";
+import { Chess } from "chess.js";
 import { useSocket } from "./useSocket";
 import { useUser } from "./useUser";
-import { EXIT_GAME, GAME_ADDED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, CANCEL_SEARCH, MATCH_FOUND, SEARCH_CANCELLED, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, ACTIVE_GAME, RESUME_GAME, ABORT_GAME, ACCEPT_DRAW, DECLINE_DRAW, DRAW_DECLINED, DRAW_OFFERED, GAME_ABORTED, GAME_NOTICE, OFFER_DRAW, OFFER_REMATCH, ACCEPT_REMATCH, DECLINE_REMATCH, REMATCH_OFFERED, REMATCH_DECLINED, REMATCH_UNAVAILABLE } from "@/lib/messages";
+import { useNotice } from "./game/useNotice";
+import { useClock } from "./game/useClock";
+import type { ClockState } from "./game/useClock";
+import { useSearch } from "./game/useSearch";
+import type { SearchStatus } from "./game/useSearch";
+import { useInvite } from "./game/useInvite";
+import { useRematch } from "./game/useRematch";
+import type { RematchStatus } from "./game/useRematch";
+import { useGameActions } from "./game/useGameActions";
+import { ACTIVE_GAME, GAME_ABORTED, GAME_ALERT, GAME_ENDED, GAME_JOINED, GAME_NOT_FOUND, INIT_GAME, JOIN_ROOM, MOVE, OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED, RESUME_GAME, SEARCH_CANCELLED, } from "@/lib/messages";
 import { applyMove, describeEnd } from "@/lib/chess";
+
+// other files import these types from here
+export type { ClockState, SearchStatus, RematchStatus };
 
 export interface Player {
     id: string;
@@ -23,17 +35,6 @@ export interface GameResult {
     status: string;
     reason: string;
 }
-
-export interface ClockState {
-    white: number;  //Time left for the moment at syncedAt..
-    black: number;
-    active: 'w' | 'b' | null; //whose clock is running null means stopped..
-    syncedAt: number;   //When we last synced with the server
-}
-
-export type SearchStatus = 'idle' | 'searching' | 'waiting' | 'matched' | 'cancelling';
-
-export type RematchStatus = 'idle' | 'sent' | 'received' | 'gone';
 
 interface GameContextValue {
     game: GameInfo | null;
@@ -62,6 +63,11 @@ interface GameContextValue {
     offerRematch: () => void;
     acceptRematch: () => void;
     declineRematch: () => void;
+    inviteCode: string | null;
+    inviteError: string | null;
+    createInvite: () => void;
+    cancelInvite: () => void;
+    joinInvite: (code: string) => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -72,7 +78,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const router = useRouter();
     const chessRef = useRef(new Chess());
     const pendingJoin = useRef('');
-    const totalRef = useRef(10 * 60 * 1000);
+    const joinedOn = useRef<WebSocket | null>(null);
+    const askedOn = useRef<WebSocket | null>(null);
+    const myId = user?.id ? String(user.id) : undefined;
 
     const [game, setGame] = useState<GameInfo | null>(null);
     const [fen, setFen] = useState(chessRef.current.fen());
@@ -80,45 +88,29 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const [result, setResult] = useState<GameResult | null>(null);
     const [notFound, setNotFound] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
-    const [clock, setClock] = useState<ClockState>({
-        white: totalRef.current,
-        black: totalRef.current,
-        active: null,
-        syncedAt: 0, //Initial 0 means no clock info for now..
-    });
-
-    const [searchState, setSearchState] = useState<{ socket: WebSocket; status: SearchStatus } | null>(null);
-    // tied to the socket: if the connection changes, the search resets to "idle" by itself
-    const searchStatus: SearchStatus = searchState && searchState.socket === socket ? searchState.status : 'idle';
-
     const [opponentAway, setOpponentAway] = useState<{ until: number } | null>(null);
-    const joinedOn = useRef<WebSocket | null>(null);
-    const myId = user?.id;
-
-    const [drawOfferBy, setDrawOfferBy] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
-    const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
     const [abortDeadline, setAbortDeadline] = useState<number | null>(null);
-    const [rematch, setRematch] = useState<RematchStatus>('idle');
 
-    const showNotice = useCallback((text: string) => {
-        setNotice(text);
-        if (noticeTimer.current) clearTimeout(noticeTimer.current);
-        noticeTimer.current = setTimeout(() => setNotice(null), 4000);
-    }, []);
-
-    const syncClock = useCallback(
-        (total: number, p1Consumed: number, p2Consumed: number, turn: 'w' | 'b') => {
-            totalRef.current = total;
-            setClock({
-                white: total - p1Consumed,
-                black: total - p2Consumed,
-                active: turn,
-                syncedAt: Date.now(),
-            });
+    const send = useCallback(
+        (obj: unknown) => {
+            if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
         },
-        [],);
+        [socket],
+    );
+
+    //feature hooks: each one owns its state, its actions and its messages
+    const { notice, showNotice, handleMessage: handleNotice } = useNotice();
+    
+    const { clock, totalRef, sync: syncClock, freeze: freezeClock, stop: stopClock, hide: hideClock } = useClock();
+    
+    const { searchStatus, find, cancel: cancelSearch, reset: resetSearch, handleMessage: handleSearch } = useSearch(socket, send);
+    
+    const {inviteCode, inviteError, createInvite, cancelInvite, joinInvite,reset: resetInvite, handleMessage: handleInvite} = useInvite(send);
+    
+    const {rematch, offer: offerRematch, accept: acceptRematch, decline: declineRematch,reset: resetRematch, fromEnded, handleMessage: handleRematch} = useRematch(send, game?.gameId, myId, showNotice);
+    
+    const {drawOfferBy, offerDraw, acceptDraw, declineDraw, abortGame, resign, reset: resetActions, fromJoined, handleMessage: handleActions} = useGameActions(send, game?.gameId, showNotice);
+
     //Replay the list of moves from the start.. when joining or loading a game..
     const loadMoves = useCallback((list: { from: string; to: string, san?: string | null }[]) => {
         const chess = new Chess();
@@ -143,25 +135,24 @@ export function GameProvider({ children }: { children: ReactNode }) {
             const message = JSON.parse(event.data);
             const p = message.payload;
 
+            //Messages that belong to a feature go to that feature first
+            if (
+                handleInvite(message.type, p) || handleSearch(message.type) || handleRematch(message.type, p) || handleActions(message.type, p) || handleNotice(message.type, p)
+            ) return;
+
+            //The rest is the core of the game itself
             switch (message.type) {
-                case GAME_ADDED:
-                    setSearchState({ socket, status: 'waiting' });
-                    break;
-
-                case MATCH_FOUND:
-                    setSearchState({ socket, status: 'matched' });
-                    break;
-
                 case SEARCH_CANCELLED:
-                    setSearchState(null);
+                    resetSearch();
                     setMessage(null);
                     break;
 
                 case INIT_GAME:
-                    setRematch('idle');
+                    resetRematch();
+                    resetActions();
+                    resetSearch();
+                    resetInvite();
                     setAbortDeadline(p.abortInMs ? Date.now() + p.abortInMs : null);
-                    setDrawOfferBy(null);
-                    setSearchState(null);
                     setResult(null);
                     setNotFound(false);
                     setMessage(null);
@@ -175,12 +166,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
                 case ACTIVE_GAME:
                     //The server says we are already in a game..
-                    setSearchState(null);
+                    resetSearch();
                     router.push(`/game/${p.gameId}`);
                     break;
 
                 case GAME_ALERT:
-                    setSearchState(null);   //Only when searching
+                    resetSearch();   //Only when searching
                     setMessage(p?.message ?? 'Something happened');
                     break;
 
@@ -203,7 +194,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
                 case GAME_JOINED:
                     setAbortDeadline(p.abortInMs ? Date.now() + p.abortInMs : null);
-                    setDrawOfferBy(p.drawOfferedBy ?? null);
+                    fromJoined(p);
                     setResult(null);
                     setNotFound(false);
                     setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer });
@@ -218,13 +209,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     break;
 
                 case GAME_ENDED:
-                    setRematch(
-                        p.rematchAvailable === false ? 'gone' : p.rematchOfferedBy
-                            ? (p.rematchOfferedBy === myId ? 'sent' : 'received')
-                            : 'idle',
-                    );
+                    fromEnded(p);
+                    resetActions();
                     setAbortDeadline(null);
-                    setDrawOfferBy(null);
                     setOpponentAway(null);
                     if (p.whitePlayer && p.blackPlayer) {
                         setGame((prev) => ({
@@ -239,22 +226,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
                         status: p.status,
                         reason: describeEnd(chessRef.current, p.status, p.result),
                     });
-                    setClock((prev) => {
-                        if (!prev.active) return prev;
-                        const spent = p.status === 'TIME_UP' ? Infinity : Date.now() - prev.syncedAt;
-                        return prev.active === 'w'
-                            ? { ...prev, white: Math.max(0, prev.white - spent), active: null }
-                            : { ...prev, black: Math.max(0, prev.black - spent), active: null };
-                    });
+                    freezeClock(p.status);
                     break;
 
                 case GAME_NOT_FOUND:
                     setNotFound(true);
-                    break;
-
-                case GAME_ALERT:
-                    setSearchState((s) => (s?.status === 'searching' ? null : s));
-                    setMessage(p?.message ?? 'Something happened');
                     break;
 
                 case OPPONENT_DISCONNECTED:
@@ -265,24 +241,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     setOpponentAway(null);
                     break;
 
-                case DRAW_OFFERED:
-                    setDrawOfferBy(p.by);
-                    break;
-
-                case DRAW_DECLINED:
-                    setDrawOfferBy(null);
-                    showNotice('Draw offer declined');
-                    break;
-
-                case GAME_NOTICE:
-                    showNotice(p?.message ?? 'Something happened');
-                    break;
-
                 case GAME_ABORTED: {
                     setAbortDeadline(null);
-                    setDrawOfferBy(null);
+                    resetActions();
                     setOpponentAway(null);
-                    setClock((prev) => ({ ...prev, active: null }));
+                    stopClock();
                     const who = p?.slow === 'w' ? 'White' : p?.slow === 'b' ? 'Black' : null;
                     setResult({
                         result: 'NONE',
@@ -293,35 +256,18 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     });
                     break;
                 }
-
-                case REMATCH_OFFERED:
-                    if (p.by !== myId) setRematch('received');
-                    break;
-
-                case REMATCH_DECLINED:
-                    setRematch('gone');
-                    showNotice('Rematch declined');
-                    break;
-
-                case REMATCH_UNAVAILABLE:
-                    setRematch('gone');
-                    showNotice('Rematch is no longer available');
-                    break;
             }
         };
 
         socket.addEventListener('message', onMessage);
         return () => socket.removeEventListener('message', onMessage);
-    }, [socket, router, loadMoves, syncClock, myId, showNotice]);
+    }, [
+        socket, router, myId, loadMoves, syncClock, totalRef, freezeClock, stopClock,
+        handleInvite, handleSearch, handleRematch, handleActions, handleNotice,
+        resetSearch, resetInvite, resetRematch, resetActions, fromEnded, fromJoined,
+    ]);
 
-    const send = useCallback(
-        (obj: unknown) => {
-            if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
-        },
-        [socket],
-    );
-
-    const askedOn = useRef<WebSocket | null>(null);
+    // On a fresh connection with no game: ask the server if we are already playing
     useEffect(() => {
         if (!socket || game) return;
         if (askedOn.current === socket) return;
@@ -330,30 +276,19 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }, [socket, game, send]);
 
     const findGame = useCallback(() => {
-        if (!socket) return;
         setResult(null);
         setMessage(null);
-        setSearchState({ socket, status: 'searching' });
-        // safety net: never stay stuck on "searching"
-        setTimeout(() => setSearchState((s) => (s?.status === 'searching' ? null : s)), 8000);
-        send({ type: INIT_GAME });
-    }, [send, socket]);
-
-    const cancelSearch = useCallback(() => {
-        if (!socket || searchStatus !== 'waiting') return;
-        setSearchState({ socket, status: 'cancelling' }); // wait for the server to confirm
-        send({ type: CANCEL_SEARCH });
-        setTimeout(() => setSearchState((s) => (s?.status === 'cancelling' ? null : s)), 5000);
-    }, [send, socket, searchStatus]);
+        find();
+    }, [find]);
 
     const joinGame = useCallback(
         (gameId: string) => {
             pendingJoin.current = gameId;
             setNotFound(false);
-            setClock((c) => ({ ...c, active: null, syncedAt: 0 }));
+            hideClock();
             send({ type: JOIN_ROOM, payload: { gameId } });
         },
-        [send],
+        [send, hideClock],
     );
 
     // After a reconnect we have a NEW socket: ask the server to put us back in our game
@@ -364,8 +299,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
         joinGame(game.gameId);
     }, [socket, game, result, joinGame]);
 
-    // We do NOT change the board here. We ask the server, and the board
-    // changes when the server's "move" message comes back (server = boss).
+    //We do NOT change the board here. We ask the server, and the board
+    //changes when the server's "move" message comes back (server = boss).
     const sendMove = useCallback(
         (from: string, to: string, promotion: string = 'q') => {
             if (!game || result) return;
@@ -381,47 +316,17 @@ export function GameProvider({ children }: { children: ReactNode }) {
         [game, result, send],
     );
 
-    const resign = useCallback(() => {
-        if (game) send({ type: EXIT_GAME, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const offerDraw = useCallback(() => {
-        if (game) send({ type: OFFER_DRAW, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const acceptDraw = useCallback(() => {
-        if (game) send({ type: ACCEPT_DRAW, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const declineDraw = useCallback(() => {
-        if (game) send({ type: DECLINE_DRAW, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const abortGame = useCallback(() => {
-        if (game) send({ type: ABORT_GAME, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const offerRematch = useCallback(() => {
-        if (!game) return;
-        setRematch('sent');
-        send({ type: OFFER_REMATCH, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const acceptRematch = useCallback(() => {
-        if (game) send({ type: ACCEPT_REMATCH, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
-    const declineRematch = useCallback(() => {
-        if (!game) return;
-        setRematch('gone');
-        send({ type: DECLINE_REMATCH, payload: { gameId: game.gameId } });
-    }, [game, send]);
-
     const myColour: 'w' | 'b' = game && user && game.black.id === user.id ? 'b' : 'w';
 
     return (
         <GameContext.Provider
-            value={{ game, fen, moves, result, notFound, message, myColour, clock, findGame, joinGame, sendMove, resign, cancelSearch, searchStatus, opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw, abortGame, abortDeadline, rematch, offerRematch, acceptRematch, declineRematch }}
+            value={{
+                game, fen, moves, result, notFound, message, myColour, clock,
+                findGame, joinGame, sendMove, resign, cancelSearch, searchStatus,
+                opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw,
+                abortGame, abortDeadline, rematch, offerRematch, acceptRematch, declineRematch,
+                inviteCode, inviteError, createInvite, cancelInvite, joinInvite,
+            }}
         >
             {children}
         </GameContext.Provider>
