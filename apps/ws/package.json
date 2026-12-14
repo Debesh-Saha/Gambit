@@ -18,7 +18,8 @@
     "@repo/db": "*",
     "chess.js": "^1.4.0",
     "jsonwebtoken": "^9.0.3",
-    "ws": "^8.21.3"
+    "ws": "^8.21.3",
+    "@repo/protocol": "*"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",

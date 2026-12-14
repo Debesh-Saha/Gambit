@@ -1,36 +1,13 @@
-export const INIT_GAME = 'init_game';
-export const MOVE = 'move';
-export const JOIN_ROOM = 'join_room';
-export const EXIT_GAME = 'exit_game';
-export const GAME_ADDED = 'game_added';
-export const GAME_JOINED = 'game_joined';
-export const GAME_ENDED = 'game_ended';
-export const GAME_NOT_FOUND = 'game_not_found';
-export const GAME_ALERT = 'game_alert';
-export const CANCEL_SEARCH = 'cancel_search';
-export const MATCH_FOUND = 'match_found';
-export const SEARCH_CANCELLED = 'search_cancelled';
-export const OPPONENT_DISCONNECTED = 'opponent_disconnected';
-export const OPPONENT_RECONNECTED = 'opponent_reconnected';
-export const ACTIVE_GAME = 'active_game';
-export const RESUME_GAME = 'resume_game';
-export const OFFER_DRAW = 'offer_draw';
-export const ACCEPT_DRAW = 'accept_draw';
-export const DECLINE_DRAW = 'decline_draw';
-export const ABORT_GAME = 'abort_game';
-export const DRAW_OFFERED = 'draw_offered';
-export const DRAW_DECLINED = 'draw_declined';
-export const GAME_ABORTED = 'game_aborted';
-export const GAME_NOTICE = 'game_notice';
-export const OFFER_REMATCH = 'offer_rematch';
-export const ACCEPT_REMATCH = 'accept_rematch';
-export const DECLINE_REMATCH = 'decline_rematch';
-export const REMATCH_OFFERED = 'rematch_offered';
-export const REMATCH_DECLINED = 'rematch_declined';
-export const REMATCH_UNAVAILABLE = 'rematch_unavailable';
-export const CREATE_INVITE = 'create_invite';
-export const CANCEL_INVITE = 'cancel_invite';
-export const JOIN_INVITE = 'join_invite';
-export const INVITE_CREATED = 'invite_created';
-export const INVITE_CANCELLED = 'invite_cancelled';
-export const INVITE_INVALID = 'invite_invalid';
+export {
+  INIT_GAME, CANCEL_SEARCH, RESUME_GAME, JOIN_ROOM, MOVE, EXIT_GAME,
+  OFFER_DRAW, ACCEPT_DRAW, DECLINE_DRAW, ABORT_GAME,
+  OFFER_REMATCH, ACCEPT_REMATCH, DECLINE_REMATCH,
+  CREATE_INVITE, CANCEL_INVITE, JOIN_INVITE,
+  GAME_ADDED, MATCH_FOUND, SEARCH_CANCELLED, ACTIVE_GAME, GAME_JOINED,
+  GAME_NOT_FOUND, GAME_ENDED, GAME_ABORTED,
+  OPPONENT_DISCONNECTED, OPPONENT_RECONNECTED,
+  DRAW_OFFERED, DRAW_DECLINED,
+  REMATCH_OFFERED, REMATCH_DECLINED, REMATCH_UNAVAILABLE,
+  INVITE_CREATED, INVITE_CANCELLED, INVITE_INVALID,
+  GAME_ALERT, GAME_NOTICE,
+} from "@repo/protocol";
