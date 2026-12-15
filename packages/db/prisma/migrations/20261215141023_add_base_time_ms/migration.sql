@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Game" ADD COLUMN     "baseTimeMs" INTEGER NOT NULL DEFAULT 600000;
