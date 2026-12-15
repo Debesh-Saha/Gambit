@@ -1,24 +1,32 @@
 import { Game } from "../Game";
-import {CANCEL_SEARCH,GAME_ADDED,GAME_ALERT,INIT_GAME,MATCH_FOUND,SEARCH_CANCELLED,} from "../messages";
+import { DEFAULT_TIME_CONTROL, findTimeControl, TimeControl } from "../constants";
+import {
+    CANCEL_SEARCH, GAME_ADDED, GAME_ALERT, INIT_GAME, MATCH_FOUND, SEARCH_CANCELLED,
+} from "../messages";
 import { socketManager, User } from "../SocketManager";
 import type { MatchHost } from "./host";
 
-type ClientMessage = { type: string; payload?: any };
+interface Waiting {
+    gameId: string;
+    user: User;
+}
 
 export class Matchmaker {
-    private pendingGameId: string | null = null;
-    private pendingUser: User | null = null;
+    private waiting = new Map<string, Waiting>(); // time control id -> the one player waiting
 
     constructor(private host: MatchHost) {}
 
-    // true = it was a search message, the caller can stop looking
-    async handle(user: User, message: ClientMessage): Promise<boolean> {
+    // true = it was a matchmaking message
+    async handle(user: User, message: { type: string; payload?: any }): Promise<boolean> {
         switch (message.type) {
             case INIT_GAME:
-                await this.findOrCreate(user);
+                await this.findOrCreate(
+                    user,
+                    findTimeControl(message.payload?.timeControl) ?? DEFAULT_TIME_CONTROL,
+                );
                 return true;
             case CANCEL_SEARCH:
-                // tell the player only if it really worked; too late = the game start message follows
+                // answer only if it worked; too late = the game start message follows
                 if (this.cancel(user, true)) {
                     user.socket.send(JSON.stringify({ type: SEARCH_CANCELLED }));
                 }
@@ -29,66 +37,63 @@ export class Matchmaker {
     }
 
     isSearching(userId: string) {
-        return this.pendingUser?.userId === userId;
+        for (const w of this.waiting.values()) {
+            if (w.user.userId === userId) return true;
+        }
+        return false;
     }
 
-    // only the player who is actually waiting (this very socket) can cancel
+    // remove this connection's search, if it has one
     cancel(user: User, leaveRoom: boolean): boolean {
-        if (!this.pendingGameId || this.pendingUser?.socket !== user.socket) return false;
-
-        this.host.removeGame(this.pendingGameId);
-        this.pendingGameId = null;
-        this.pendingUser = null;
-        if (leaveRoom) socketManager.removeUser(user);
-        return true;
+        for (const [tcId, w] of this.waiting) {
+            if (w.user.socket !== user.socket) continue;
+            this.host.removeGame(w.gameId);
+            this.waiting.delete(tcId);
+            if (leaveRoom) socketManager.removeUser(user);
+            return true;
+        }
+        return false;
     }
 
-    private async findOrCreate(user: User) {
+    private async findOrCreate(user: User, tc: TimeControl) {
+        // already in a live game: go back to it
         if (this.host.hasActiveGame(user.userId)) {
             this.host.resumeActiveGame(user);
             return;
         }
 
-        let pendingGame = this.pendingGameId ? this.host.findGame(this.pendingGameId) : undefined;
-
-        if (!pendingGame || pendingGame.player2UserId) {
-            pendingGame = undefined;
-            this.pendingGameId = null;
-            this.pendingUser = null;
-        }
-
-        if (pendingGame) {
-            if (user.userId === pendingGame.player1UserId) {
-                user.socket.send(
-                    JSON.stringify({
-                        type: GAME_ALERT,
-                        payload: {
-                            message: "You are already searching for a game in another tab.",
-                        },
-                    }),
-                );
-                return;
-            }
-            socketManager.addUser(user, pendingGame.gameId);
-            // clear BEFORE the await, so nobody else can grab the same game
-            this.pendingGameId = null;
-            this.pendingUser = null;
-            // tell both players right away, before the slow database step
-            socketManager.broadcast(pendingGame.gameId, JSON.stringify({ type: MATCH_FOUND }));
-            await pendingGame.updateSecondPlayer(user.userId);
-        } else {
-            const game = new Game(user.userId, null);
-            this.host.addGame(game);
-            this.pendingGameId = game.gameId;
-            this.pendingUser = user;
-            socketManager.addUser(user, game.gameId);
-            socketManager.broadcast(
-                game.gameId,
+        // already searching (any control, any tab): no second search
+        if (this.isSearching(user.userId)) {
+            user.socket.send(
                 JSON.stringify({
-                    type: GAME_ADDED,
-                    gameId: game.gameId,
+                    type: GAME_ALERT,
+                    payload: { message: "You are already searching for a game." },
                 }),
             );
+            return;
         }
+
+        const waiting = this.waiting.get(tc.id);
+        const waitingGame = waiting ? this.host.findGame(waiting.gameId) : undefined;
+
+        // someone waits for this control: join them
+        if (waiting && waitingGame && !waitingGame.player2UserId) {
+            socketManager.addUser(user, waitingGame.gameId);
+            // claim BEFORE the slow part, so nobody else can take the same game
+            this.waiting.delete(tc.id);
+            socketManager.broadcast(waitingGame.gameId, JSON.stringify({ type: MATCH_FOUND }));
+            await waitingGame.updateSecondPlayer(user.userId);
+            return;
+        }
+
+        // nobody (or a stale entry): wait
+        const game = new Game(user.userId, null, undefined, undefined, tc);
+        this.host.addGame(game);
+        this.waiting.set(tc.id, { gameId: game.gameId, user });
+        socketManager.addUser(user, game.gameId);
+        socketManager.broadcast(
+            game.gameId,
+            JSON.stringify({ type: GAME_ADDED, gameId: game.gameId }),
+        );
     }
 }
