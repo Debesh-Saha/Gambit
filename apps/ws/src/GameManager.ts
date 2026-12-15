@@ -2,7 +2,8 @@ import { WebSocket } from "ws";
 import {ABORT_GAME,ACCEPT_DRAW,ACTIVE_GAME,DECLINE_DRAW,EXIT_GAME,GAME_ENDED,GAME_JOINED,GAME_NOT_FOUND,JOIN_ROOM,MOVE,OFFER_DRAW,RESUME_GAME,} from "./messages";
 import { socketManager, User } from "./SocketManager";
 import { Game } from "./Game";
-import { GAME_TIME_MS } from "./constants";
+import { timeControlFromMs } from "./constants";
+import type { TimeControl } from "./constants";
 import { db } from "./db";
 import { GameStatus } from "@repo/db";
 import { InviteManager } from "./features/invites";
@@ -102,8 +103,8 @@ export class GameManager implements MatchHost {
 
     // one place that starts a game between two known players (rematch and invite use it)
 
-    async startGameBetween(whiteId: string, blackId: string) {
-        const game = new Game(whiteId, null);
+    async startGameBetween(whiteId: string, blackId: string, tc: TimeControl) {
+        const game = new Game(whiteId, null, undefined, undefined, tc);
         this.addGame(game);
 
         // every open connection of both players joins the new room
@@ -224,6 +225,7 @@ export class GameManager implements MatchHost {
                 gameFromDb.blackPlayerId!,
                 gameFromDb.id,
                 gameFromDb.startAt,
+                timeControlFromMs(gameFromDb.baseTimeMs),
             );
             game.seedMoves(gameFromDb.moves || []);
             this.addGame(game);
@@ -244,7 +246,8 @@ export class GameManager implements MatchHost {
                     whitePlayer,
                     player1TimeConsumed: availableGame.getPlayer1TimeConsumed(),
                     player2TimeConsumed: availableGame.getPlayer2TimeConsumed(),
-                    timeMs: GAME_TIME_MS,
+                    timeMs: availableGame.timeControl.baseMs,
+                    timeControl: availableGame.timeControl.id,
                     drawOfferedBy: availableGame.drawOfferedBy,
                     abortInMs: availableGame.getAbortInMs(),
                 },
