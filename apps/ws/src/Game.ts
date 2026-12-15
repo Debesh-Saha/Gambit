@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto';
 import { socketManager, User } from './SocketManager';
 import { AuthProvider } from '@repo/db';
 import { getOutcome, isPromoting, timeoutResult } from './outcome';
-import {ABANDON_AFTER_MS,DISCONNECT_GRACE_MS,FIRST_MOVES_TIMEOUT_MS,GAME_TIME_MS,PROMOTION_PIECES,} from './constants';
+import { TimeControl, DEFAULT_TIME_CONTROL, DISCONNECT_GRACE_MS, PROMOTION_PIECES, } from './constants';
 
 type GAME_STATUS = 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | 'TIME_UP' | 'PLAYER_EXIT';
 type GAME_RESULT = "WHITE_WINS" | "BLACK_WINS" | "DRAW";
@@ -16,7 +16,6 @@ export class Game {
     public player2UserId: string | null;
     public board: Chess;
     private moveCount = 0;
-    private timer: NodeJS.Timeout | null = null;
     private moveTimer: NodeJS.Timeout | null = null;
     public result: GAME_RESULT | null = null;
     private player1TimeConsumed = 0;
@@ -30,14 +29,17 @@ export class Game {
     public drawOfferedBy: string | null = null;
     private lastOfferAtPly = new Map<string, number>();
     public aborted = false;
+    public timeControl: TimeControl;
+
     private startTimer: NodeJS.Timeout | null = null;
     private startDeadline: number | null = null;
 
-    constructor(player1UserId: string, player2UserId: string | null, gameId?: string, startTime?: Date) {
+    constructor(player1UserId: string, player2UserId: string | null, gameId?: string, startTime?: Date, timeControl: TimeControl= DEFAULT_TIME_CONTROL) {
         this.player1UserId = player1UserId;
         this.player2UserId = player2UserId;
         this.board = new Chess();
         this.gameId = gameId ?? randomUUID();
+        this.timeControl= timeControl;
         if (startTime) {
             this.startTime = startTime;
             this.lastMoveTime = startTime;
@@ -84,7 +86,6 @@ export class Game {
             }
         });
         this.started = true;
-        this.resetAbandonTimer();
         this.resetMoveTimer();
         this.resetStartTimer();
     }
@@ -137,8 +138,9 @@ export class Game {
                     },
                     fen: this.board.fen(),
                     moves: [],
-                    timeMs: GAME_TIME_MS,
-                    abortInMs: FIRST_MOVES_TIMEOUT_MS,
+                    timeControl: this.timeControl.id,
+                    timeMs: this.timeControl.baseMs,
+                    abortInMs: this.timeControl.firstMoveMs,
                 },
             }),
         );
@@ -153,7 +155,8 @@ export class Game {
         const game = await db.game.create({
             data: {
                 id: this.gameId,
-                timeControl: 'CLASSICAL',
+                baseTimeMs: this.timeControl.baseMs,
+                timeControl: this.timeControl.category,
                 status: 'IN_PROGRESS',
                 startAt: this.startTime,
                 currentFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
@@ -248,7 +251,6 @@ export class Game {
             this.player2TimeConsumed += moveTimestamp.getTime() - this.lastMoveTime.getTime();
         }
 
-        this.resetAbandonTimer();
         this.resetMoveTimer();
         this.lastMoveTime = moveTimestamp;
 
@@ -260,7 +262,7 @@ export class Game {
                     move: played,
                     player1TimeConsumed: this.player1TimeConsumed,
                     player2TimeConsumed: this.player2TimeConsumed,
-                    abortInMs: this.moveCount + 1 < 2 ? FIRST_MOVES_TIMEOUT_MS : null,
+                    abortInMs: this.moveCount + 1 < 2 ? this.timeControl.firstMoveMs : null,
                 },
             }),
         );
@@ -288,21 +290,12 @@ export class Game {
         return this.player2TimeConsumed;
     }
 
-    async resetAbandonTimer() {
-        if (this.timer) {
-            clearTimeout(this.timer);
-        }
-        this.timer = setTimeout(() => {
-            this.endGame("ABANDONED", this.board.turn() === 'b' ? 'WHITE_WINS' : 'BLACK_WINS');
-        }, ABANDON_AFTER_MS);
-    }
-
     async resetMoveTimer() {
         if (this.moveTimer) {
             clearTimeout(this.moveTimer)
         }
         const turn = this.board.turn();
-        const timeLeft = GAME_TIME_MS - (turn === 'w' ? this.player1TimeConsumed : this.player2TimeConsumed);
+        const timeLeft = this.timeControl.baseMs - (turn === 'w' ? this.player1TimeConsumed : this.player2TimeConsumed);
 
         this.moveTimer = setTimeout(() => {
             this.endGame('TIME_UP', timeoutResult(this.board, turn));
@@ -391,7 +384,6 @@ export class Game {
                 },
             }),
         );
-        this.clearTimer();
         this.clearMoveTimer();
         this.disconnectTimers.forEach((t) => clearTimeout(t));
         this.disconnectTimers.clear();
@@ -473,10 +465,10 @@ export class Game {
         if (this.moveCount >= 2 || this.isFinished()) return;
 
         const slow = this.board.turn(); // the side that has to move now
-        this.startDeadline = Date.now() + FIRST_MOVES_TIMEOUT_MS;
+        this.startDeadline = Date.now() + this.timeControl.firstMoveMs;
         this.startTimer = setTimeout(() => {
             this.abortForInactivity(slow);
-        }, FIRST_MOVES_TIMEOUT_MS);
+        }, this.timeControl.firstMoveMs);
     }
 
     // milliseconds left before an automatic abort, or null if no such timer is running
@@ -499,7 +491,6 @@ export class Game {
             return false;
         }
 
-        this.clearTimer();
         this.clearMoveTimer();
         this.clearStartTimer();
         this.disconnectTimers.forEach((t) => clearTimeout(t));
@@ -539,11 +530,4 @@ export class Game {
         if (this.moveTimer) clearTimeout(this.moveTimer);
     }
 
-    setTimer(timer: NodeJS.Timeout) {
-        this.timer = timer;
-    }
-
-    clearTimer() {
-        if (this.timer) clearTimeout(this.timer);
-    }
 }
