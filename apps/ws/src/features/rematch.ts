@@ -2,13 +2,14 @@ import type { Game } from "../Game";
 import { ACCEPT_REMATCH, DECLINE_REMATCH, OFFER_REMATCH, REMATCH_DECLINED, REMATCH_OFFERED, REMATCH_UNAVAILABLE, } from "../messages";
 import type { User } from "../SocketManager";
 import type { MatchHost } from "./host";
-import { RECENT_GAME_TTL_MS } from "../constants";
+import { RECENT_GAME_TTL_MS, type TimeControl } from "../constants";
 
 interface RematchRecord {
     whiteId: string;
     blackId: string;
     offeredBy: string | null;
     timer: NodeJS.Timeout;
+    tc: TimeControl;
 }
 
 type ClientMessage = { type: string; payload?: any };
@@ -39,6 +40,7 @@ export class RematchManager {
             blackId: game.player2UserId,
             offeredBy: null,
             timer,
+            tc: game.timeControl,
         });
     }
 
@@ -124,6 +126,6 @@ export class RematchManager {
             this.host.sendToUser(black, msg);
             return;
         }
-        await this.host.startGameBetween(white, black);
+        await this.host.startGameBetween(white, black, record.tc);
     }
 }
