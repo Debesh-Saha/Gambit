@@ -29,6 +29,7 @@ export interface GameInfo {
     gameId: string;
     white: Player;
     black: Player;
+    timeControl?: string;
 }
 export interface GameResult {
     result: string;
@@ -45,7 +46,7 @@ interface GameContextValue {
     message: string | null;
     myColour: 'w' | 'b';
     clock: ClockState;
-    findGame: () => void;
+    findGame: (timeControl: string) => void;
     joinGame: (gameId: string) => void;
     sendMove: (from: string, to: string, promotion?: string) => void;
     resign: () => void;
@@ -65,7 +66,8 @@ interface GameContextValue {
     declineRematch: () => void;
     inviteCode: string | null;
     inviteError: string | null;
-    createInvite: () => void;
+    inviteTimeControl: string | null;
+    createInvite: (timeControl: string) => void;
     cancelInvite: () => void;
     joinInvite: (code: string) => void;
 }
@@ -100,16 +102,16 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
     //feature hooks: each one owns its state, its actions and its messages
     const { notice, showNotice, handleMessage: handleNotice } = useNotice();
-    
+
     const { clock, totalRef, sync: syncClock, freeze: freezeClock, stop: stopClock, hide: hideClock } = useClock();
-    
+
     const { searchStatus, find, cancel: cancelSearch, reset: resetSearch, handleMessage: handleSearch } = useSearch(socket, send);
-    
-    const {inviteCode, inviteError, createInvite, cancelInvite, joinInvite,reset: resetInvite, handleMessage: handleInvite} = useInvite(send);
-    
-    const {rematch, offer: offerRematch, accept: acceptRematch, decline: declineRematch,reset: resetRematch, fromEnded, handleMessage: handleRematch} = useRematch(send, game?.gameId, myId, showNotice);
-    
-    const {drawOfferBy, offerDraw, acceptDraw, declineDraw, abortGame, resign, reset: resetActions, fromJoined, handleMessage: handleActions} = useGameActions(send, game?.gameId, showNotice);
+
+    const { inviteCode, inviteError, inviteTimeControl, createInvite, cancelInvite, joinInvite, reset: resetInvite, handleMessage: handleInvite } = useInvite(send);
+
+    const { rematch, offer: offerRematch, accept: acceptRematch, decline: declineRematch, reset: resetRematch, fromEnded, handleMessage: handleRematch } = useRematch(send, game?.gameId, myId, showNotice);
+
+    const { drawOfferBy, offerDraw, acceptDraw, declineDraw, abortGame, resign, reset: resetActions, fromJoined, handleMessage: handleActions } = useGameActions(send, game?.gameId, showNotice);
 
     //Replay the list of moves from the start.. when joining or loading a game..
     const loadMoves = useCallback((list: { from: string; to: string, san?: string | null }[]) => {
@@ -156,7 +158,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     setResult(null);
                     setNotFound(false);
                     setMessage(null);
-                    setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer });
+                    setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer, timeControl: p.timeControl });
                     loadMoves(p.moves ?? []);
                     syncClock(p.timeMs ?? totalRef.current, 0, 0, 'w');
                     joinedOn.current = socket;
@@ -197,7 +199,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                     fromJoined(p);
                     setResult(null);
                     setNotFound(false);
-                    setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer });
+                    setGame({ gameId: p.gameId, white: p.whitePlayer, black: p.blackPlayer, timeControl: p.timeControl });
                     loadMoves(p.moves ?? []);
                     syncClock(
                         p.timeMs ?? totalRef.current,
@@ -275,10 +277,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
         send({ type: RESUME_GAME });
     }, [socket, game, send]);
 
-    const findGame = useCallback(() => {
+    const findGame = useCallback((timeControl: string) => {
         setResult(null);
         setMessage(null);
-        find();
+        find(timeControl);
     }, [find]);
 
     const joinGame = useCallback(
@@ -325,7 +327,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
                 findGame, joinGame, sendMove, resign, cancelSearch, searchStatus,
                 opponentAway, drawOfferBy, notice, offerDraw, acceptDraw, declineDraw,
                 abortGame, abortDeadline, rematch, offerRematch, acceptRematch, declineRematch,
-                inviteCode, inviteError, createInvite, cancelInvite, joinInvite,
+                inviteCode, inviteError, inviteTimeControl, createInvite, cancelInvite, joinInvite,
             }}
         >
             {children}
