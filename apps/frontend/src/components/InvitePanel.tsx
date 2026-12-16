@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Button } from './Button';
 
-export function InvitePanel({ code, onCancel }: { code: string; onCancel: () => void }) {
+export function InvitePanel({ code, timeControl, onCancel }: { code: string; timeControl: string | null; onCancel: () => void }) {
   const [copied, setCopied] = useState(false);
   const link = `${window.location.origin}/invite/${code}`;
 
@@ -20,6 +20,7 @@ export function InvitePanel({ code, onCancel }: { code: string; onCancel: () => 
   return (
     <div className="flex w-80 flex-col gap-3 text-center">
       <div className="text-neutral-300">Send this link to your friend</div>
+      {timeControl && <p className="text-sm text-neutral-400">{timeControl} game</p>}
       <input
         readOnly
         value={link}
