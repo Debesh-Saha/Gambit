@@ -6,15 +6,14 @@ export type SearchStatus = 'idle' | 'searching' | 'waiting' | 'matched' | 'cance
 export function useSearch(socket: WebSocket | null, send: (obj: unknown) => void) {
     const [searchState, setSearchState] = useState<{ socket: WebSocket; status: SearchStatus } | null>(null);
     //tied to the socket if the connection changes, the search resets to "idle" by itself
-    const searchStatus: SearchStatus =
-        searchState && searchState.socket === socket ? searchState.status : 'idle';
+    const searchStatus: SearchStatus=  searchState && searchState.socket === socket ? searchState.status : 'idle';
 
-    const find = useCallback(() => {
+    const find = useCallback((timeControl: string) => {
         if (!socket) return;
         setSearchState({ socket, status: 'searching' });
         //safety net never stay stuck on "searching"
         setTimeout(() => setSearchState((s) => (s?.status === 'searching' ? null : s)), 8000);
-        send({ type: INIT_GAME });
+        send({ type: INIT_GAME, payload: { timeControl } });
     }, [send, socket]);
 
     const cancel = useCallback(() => {
