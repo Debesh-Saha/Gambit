@@ -5,12 +5,16 @@ import { Centered } from './Centered';
 import { InvitePanel } from './InvitePanel';
 import { useGame } from '@/hooks/useGame';
 import { useSocket } from '@/hooks/useSocket';
+import { useState } from 'react';
+import { DEFAULT_TIME_CONTROL } from '@/lib/timeControls';
+import { TimeControlPicker } from './TimeControlPicker';
 
 // the page at /game/random: find a random opponent or invite a friend
 export function Lobby() {
   const socket = useSocket();
-  const { message, searchStatus, inviteCode, findGame, cancelSearch, createInvite, cancelInvite } =
-    useGame();
+  const { message, searchStatus, inviteCode, inviteTimeControl, findGame, cancelSearch, createInvite, cancelInvite } = useGame();
+
+  const [tcId, setTcId] = useState(DEFAULT_TIME_CONTROL);
 
   return (
     <Centered>
@@ -20,11 +24,12 @@ export function Lobby() {
       {!socket ? (
         <div className="animate-pulse text-neutral-300">Connecting…</div>
       ) : inviteCode ? (
-        <InvitePanel code={inviteCode} onCancel={cancelInvite} />
+        <InvitePanel code={inviteCode} timeControl={inviteTimeControl} onCancel={cancelInvite} />
       ) : searchStatus === 'idle' ? (
         <div className="flex flex-col gap-2">
-          <Button onClick={findGame}>Play</Button>
-          <Button variant="secondary" onClick={createInvite}>
+          <TimeControlPicker value={tcId} onChange={setTcId} />
+          <Button onClick={() => findGame(tcId)}>Play</Button>
+          <Button variant="secondary" onClick={() => createInvite(tcId)}>
             Play a friend
           </Button>
         </div>
