@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import {CANCEL_INVITE, CREATE_INVITE, INVITE_CANCELLED, INVITE_CREATED, INVITE_INVALID, JOIN_INVITE,} from '@/lib/messages';
+import { CANCEL_INVITE, CREATE_INVITE, INVITE_CANCELLED, INVITE_CREATED, INVITE_INVALID, JOIN_INVITE, } from '@/lib/messages';
 
 function inviteErrorText(reason: string) {
     switch (reason) {
@@ -17,9 +17,10 @@ function inviteErrorText(reason: string) {
 export function useInvite(send: (obj: unknown) => void) {
     const [inviteCode, setInviteCode] = useState<string | null>(null);
     const [inviteError, setInviteError] = useState<string | null>(null);
+    const [inviteTimeControl, setInviteTimeControl] = useState<string | null>(null);
 
-    const createInvite = useCallback(() => {
-        send({ type: CREATE_INVITE });
+    const createInvite = useCallback((timeControl: string) => {
+        send({ type: CREATE_INVITE, payload: { timeControl } });
     }, [send]);
 
     const cancelInvite = useCallback(() => {
@@ -39,6 +40,7 @@ export function useInvite(send: (obj: unknown) => void) {
     const reset = useCallback(() => {
         setInviteCode(null);
         setInviteError(null);
+        setInviteTimeControl(null);
     }, []);
 
     //true, it was an invite message
@@ -46,10 +48,12 @@ export function useInvite(send: (obj: unknown) => void) {
         switch (type) {
             case INVITE_CREATED:
                 setInviteCode(p.code);
+                setInviteTimeControl(p.timeControl ?? null);
                 setInviteError(null);
                 return true;
             case INVITE_CANCELLED:
                 setInviteCode(null);
+                setInviteTimeControl(null);
                 return true;
             case INVITE_INVALID:
                 setInviteError(inviteErrorText(p?.reason));
@@ -59,5 +63,5 @@ export function useInvite(send: (obj: unknown) => void) {
         }
     }, []);
 
-    return { inviteCode, inviteError, createInvite, cancelInvite, joinInvite, reset, handleMessage };
+    return { inviteCode, inviteError, inviteTimeControl, createInvite, cancelInvite, joinInvite, reset, handleMessage };
 }
