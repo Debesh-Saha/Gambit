@@ -8,6 +8,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { MovesTable } from './MovesTable';
 import { useGame } from '@/hooks/useGame';
 import { useUser } from '@/hooks/useUser';
+import { timeControlName } from '@/lib/timeControls';
 
 function PlayerLabel({ name, active, ms }: { name: string; active: boolean; ms?: number }) {
   return (
@@ -44,6 +45,11 @@ export function GameSidebar({ isPlayer }: { isPlayer: boolean }) {
   return (
     <>
       <aside className="flex w-full max-w-[560px] flex-col gap-4 lg:w-72">
+        {game.timeControl && (
+          <p className="text-sm text-neutral-400">
+            {game.timeControl} · {timeControlName(game.timeControl)}
+          </p>
+        )}
         {isPlayer && !result && opponentAway && <OpponentAwayBanner until={opponentAway.until} />}
         <PlayerLabel
           name={opponent.name}
